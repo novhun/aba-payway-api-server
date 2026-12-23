@@ -1182,12 +1182,10 @@ update_source_code() {
         docker compose up -d --build
         echo -e "${GREEN}✅ Docker container updated and restarted!${NC}"
         docker compose ps
-    elif systemctl is-active --quiet aba-payway 2>/dev/null; then
+    elif [ -f "/etc/systemd/system/aba-payway.service" ]; then
         echo -e "${BLUE}🐍 Updating Python dependencies, syncing port ${app_port}, and restarting Systemd service...${NC}"
-        if [ -f "/etc/systemd/system/aba-payway.service" ]; then
-            sed -i -E "s/--port [0-9]+/--port ${app_port}/g" /etc/systemd/system/aba-payway.service
-            systemctl daemon-reload
-        fi
+        sed -i -E "s/--port [0-9]+/--port ${app_port}/g" /etc/systemd/system/aba-payway.service
+        systemctl daemon-reload
         source "$APP_DIR/venv/bin/activate"
         pip install -r "$APP_DIR/requirements.txt"
         playwright install chromium 2>/dev/null || true
@@ -1309,7 +1307,7 @@ restart_service() {
         echo -e "${BLUE}Restarting Docker container...${NC}"
         docker compose restart
         echo -e "${GREEN}✅ Docker container restarted.${NC}"
-    elif systemctl is-active --quiet aba-payway 2>/dev/null; then
+    elif [ -f "/etc/systemd/system/aba-payway.service" ]; then
         echo -e "${BLUE}Restarting Systemd service...${NC}"
         systemctl restart aba-payway
         echo -e "${GREEN}✅ Systemd service restarted.${NC}"
