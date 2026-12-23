@@ -3027,7 +3027,9 @@
                   <div class="hint">${esc(tr('domain_dns_sub', 'Connect your own domain (HTTPS/SSL) and follow the exact DNS records below.'))}</div>
                 </div>
                 <div class="row" style="gap:6px">
+                  ${state.domainInfo?.nginx_installed ? `<span class="badge b-success">${ic('check', 'ic-sm')}${esc(tr('nginx_installed_badge', 'Nginx Active'))}</span>` : ''}
                   ${state.domainInfo?.ssl_installed ? `<span class="badge b-success">${ic('lock', 'ic-sm')}${esc(tr('ssl_active_badge', 'SSL Active'))}</span>` : `<span class="badge b-neutral">${esc(tr('ssl_pending_badge', 'SSL Pending'))}</span>`}
+                  ${state.domainInfo?.ssl_installed && state.domainInfo?.ssl_auto_renew ? `<span class="badge b-info">${ic('refresh', 'ic-sm')}${esc(tr('ssl_auto_renew_on', 'Auto-Renew ON'))}</span>` : ''}
                   ${state.domainInfo?.detected_ip ? `<span class="badge b-info mono">${esc(tr('server_ip_label', 'Server IP'))}: ${esc(state.domainInfo.detected_ip)}</span>` : ''}
                 </div>
               </div>
@@ -3064,14 +3066,26 @@
                   <button type="button" class="btn btn-primary" data-action="save-domain" ${state.domainSaving || state.sslInstalling ? 'disabled' : ''}>
                     ${ic('check', 'ic-sm')}${esc(tr('save_domain_btn', 'Save Domain'))}
                   </button>
-                  <button type="button" class="btn" data-action="install-nginx-only" ${state.sslInstalling ? 'disabled' : ''}>
-                    ${state.sslInstalling ? ic('refresh', 'ic-sm spin') : ic('globe', 'ic-sm')}
-                    ${esc(tr('install_nginx_btn', 'Install Nginx'))}
-                  </button>
-                  <button type="button" class="btn btn-success" data-action="install-ssl" ${state.sslInstalling ? 'disabled' : ''}>
-                    ${state.sslInstalling ? ic('refresh', 'ic-sm spin') : ic('lock', 'ic-sm')}
-                    ${esc(state.sslInstalling ? tr('installing_ssl_btn', 'Installing SSL...') : tr('install_ssl_btn', 'Install SSL (Nginx + Certbot)'))}
-                  </button>
+                  ${!state.domainInfo?.ssl_installed ? `
+                    ${!state.domainInfo?.nginx_installed ? `
+                      <button type="button" class="btn" data-action="install-nginx-only" ${state.sslInstalling ? 'disabled' : ''}>
+                        ${state.sslInstalling ? ic('refresh', 'ic-sm spin') : ic('globe', 'ic-sm')}
+                        ${esc(tr('install_nginx_btn', 'Install Nginx'))}
+                      </button>` : ''}
+                    <button type="button" class="btn btn-success" data-action="install-ssl" ${state.sslInstalling ? 'disabled' : ''}>
+                      ${state.sslInstalling ? ic('refresh', 'ic-sm spin') : ic('lock', 'ic-sm')}
+                      ${esc(state.sslInstalling ? tr('installing_ssl_btn', 'Installing SSL...') : tr('install_ssl_btn', 'Install SSL (Nginx + Certbot)'))}
+                    </button>
+                  ` : `
+                    <button type="button" class="btn btn-success" data-action="renew-ssl" ${state.sslInstalling ? 'disabled' : ''}>
+                      ${state.sslInstalling ? ic('refresh', 'ic-sm spin') : ic('refresh', 'ic-sm')}
+                      ${esc(state.sslInstalling ? tr('renewing_ssl_btn', 'Renewing SSL...') : tr('renew_ssl_btn', 'Renew SSL'))}
+                    </button>
+                    <button type="button" class="btn ${state.domainInfo?.ssl_auto_renew ? 'btn-primary' : ''}" data-action="toggle-auto-renew-ssl" ${state.sslInstalling ? 'disabled' : ''}>
+                      ${ic('bolt', 'ic-sm')}
+                      ${esc(state.domainInfo?.ssl_auto_renew ? tr('auto_renew_on_btn', 'Auto-Renew SSL: ON') : tr('set_auto_renew_btn', 'Set Auto-Renew SSL'))}
+                    </button>
+                  `}
                 </div>
               </div>
 
@@ -4720,6 +4734,7 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
               state.sslResult = r;
               if (r.ok) {
                 state.settings.custom_domain = r.domain;
+                if (state.domainInfo) state.domainInfo.nginx_installed = true;
                 if (wantSsl) {
                   state.settings.domain_ssl = true;
                   state.domainSslDraft = true;
@@ -4737,6 +4752,37 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
             }
           },
         });
+      }
+      if (a === 'renew-ssl') {
+        const domain = (document.getElementById('domain-input')?.value || state.domainDraft || '').trim();
+        if (!domain) { toast(tr('enter_domain_first', 'Enter a domain name first.'), 'error'); return; }
+        state.sslInstalling = true; state.sslResult = null; render();
+        try {
+          const r = await api('/api/v1/admin/domain/renew-ssl', { method: 'POST', json: { domain } });
+          state.sslResult = r;
+          toast(r.message || 'SSL renewed!', r.ok ? 'success' : r.requires_host_cmd ? 'info' : 'error');
+        } catch (err) {
+          state.sslResult = { ok: false, message: err.message, logs: [err.message] };
+          toast(err.message, 'error');
+        } finally {
+          state.sslInstalling = false; render();
+        }
+        return;
+      }
+      if (a === 'toggle-auto-renew-ssl') {
+        const nextState = !state.domainInfo?.ssl_auto_renew;
+        state.sslInstalling = true; render();
+        try {
+          const r = await api('/api/v1/admin/domain/auto-renew', { method: 'POST', json: { enabled: nextState } });
+          state.sslResult = r;
+          if (r.ok && state.domainInfo) state.domainInfo.ssl_auto_renew = !!r.ssl_auto_renew;
+          toast(r.message, r.ok ? 'success' : r.requires_host_cmd ? 'info' : 'error');
+        } catch (err) {
+          toast(err.message, 'error');
+        } finally {
+          state.sslInstalling = false; render();
+        }
+        return;
       }
       if (a === 'gen-login-path') {
         try {

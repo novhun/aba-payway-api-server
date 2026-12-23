@@ -474,5 +474,11 @@
   "save_login_path_btn": "រក្សាទុកផ្លូវ Login",
   "random_path_generated": "បានបង្កើតផ្លូវ:",
   "random_port_msg": "Port ចៃដន្យរួចរាល់:",
-  "open_firewall_btn": "បើក Firewall"
+  "open_firewall_btn": "បើក Firewall",
+  "nginx_installed_badge": "Nginx ដំណើរការ",
+  "ssl_auto_renew_on": "បន្ត SSL ស្វ័យប្រវត្តិ បើក",
+  "renew_ssl_btn": "បន្ត SSL",
+  "renewing_ssl_btn": "កំពុងបន្ត SSL...",
+  "auto_renew_on_btn": "បន្ត SSL ស្វ័យប្រវត្តិ៖ បើក",
+  "set_auto_renew_btn": "កំណត់បន្ត SSL ស្វ័យប្រវត្តិ"
 }

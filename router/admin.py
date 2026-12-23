@@ -1471,6 +1471,15 @@ async def get_domain_info(
     is_linux_root = sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() == 0
     can_install_ssl = bool(is_linux_root and runtime != "docker")
     ssl_installed = bool(configured_domain and os.path.exists(f"/etc/letsencrypt/live/{configured_domain}/fullchain.pem"))
+    nginx_installed = bool(
+        os.path.exists("/etc/nginx/sites-enabled/aba-payway.conf")
+        or os.path.exists("/etc/nginx/conf.d/aba-payway.conf")
+    )
+    ssl_auto_renew = os.path.exists("/etc/cron.d/khqr-ssl-renew")
+    if not ssl_auto_renew and sys.platform.startswith("linux"):
+        rc_t, out_t, _ = await _run_cmd("systemctl", "is-active", "certbot.timer", timeout=3.0)
+        if rc_t == 0 and out_t.strip() == "active":
+            ssl_auto_renew = True
     policy = await get_security_policy()
 
     return {
@@ -1482,7 +1491,9 @@ async def get_domain_info(
         "runtime": runtime,
         "port": port,
         "can_install_ssl": can_install_ssl,
+        "nginx_installed": nginx_installed,
         "ssl_installed": ssl_installed,
+        "ssl_auto_renew": ssl_auto_renew,
         "security_policy": policy,
         "dns_records": _build_dns_records(configured_domain, effective_ip),
         "nginx_config": _build_nginx_config(target_domain, port, policy),
@@ -1815,12 +1826,94 @@ async def install_domain_ssl(payload: DomainInstallSslRequest, user: dict = Depe
         logs.append(f"SSL active! Your site is live at https://{domain}/")
         return {
             "ok": True,
+            "nginx_installed": True,
             "ssl_installed": True,
             "domain": domain,
             "url": f"https://{domain}/",
             "logs": logs,
             "message": f"SSL installed successfully for https://{domain}/!",
         }
+
+
+class AutoRenewSslRequest(BaseModel):
+    enabled: bool = True
+
+
+@router.post("/api/v1/admin/domain/renew-ssl", tags=["Admin — Settings & Integrations"])
+async def renew_domain_ssl(payload: DomainInstallSslRequest, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
+    domain = _clean_domain(payload.domain)
+    if not _is_valid_domain(domain):
+        raise HTTPException(status_code=400, detail="Enter a valid domain name.")
+    if _ssl_lock.locked():
+        raise HTTPException(status_code=409, detail="SSL operation is already in progress.")
+
+    async with _ssl_lock:
+        runtime = await _detect_runtime()
+        is_linux_root = sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() == 0
+        if runtime == "docker" or not is_linux_root:
+            cmd = f"sudo certbot renew --cert-name {domain} --force-renewal --deploy-hook \"systemctl reload nginx\""
+            return {
+                "ok": False,
+                "requires_host_cmd": True,
+                "domain": domain,
+                "command": cmd,
+                "logs": [f"Run on VPS host: {cmd}"],
+                "message": "Run the renew command on your VPS host.",
+            }
+
+        logs = [f"Renewing SSL certificate for {domain}..."]
+        rc, out, err = await _run_cmd(
+            "certbot", "renew", "--cert-name", domain, "--non-interactive",
+            "--force-renewal", "--deploy-hook", "systemctl reload nginx",
+            timeout=120.0,
+        )
+        if out:
+            logs.extend(out.splitlines()[-15:])
+        if rc != 0:
+            if err:
+                logs.extend(err.splitlines()[-10:])
+            return {"ok": False, "domain": domain, "logs": logs, "message": "SSL renewal failed. Check logs below."}
+        await _run_cmd("systemctl", "reload", "nginx", timeout=10.0)
+        logs.append(f"SSL renewed and Nginx reloaded for https://{domain}/")
+        return {"ok": True, "ssl_installed": True, "domain": domain, "logs": logs, "message": f"SSL renewed for {domain}!"}
+
+
+@router.post("/api/v1/admin/domain/auto-renew", tags=["Admin — Settings & Integrations"])
+async def set_ssl_auto_renew(payload: AutoRenewSslRequest, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
+    runtime = await _detect_runtime()
+    is_linux_root = sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() == 0
+    cron_path = "/etc/cron.d/khqr-ssl-renew"
+    cron_cmd = '0 3 * * * root certbot renew --quiet --deploy-hook "systemctl reload nginx"'
+
+    if runtime == "docker" or not is_linux_root:
+        cmd = f"sudo systemctl enable --now certbot.timer" if payload.enabled else "sudo systemctl disable --now certbot.timer"
+        return {
+            "ok": False,
+            "requires_host_cmd": True,
+            "ssl_auto_renew": False,
+            "command": cmd,
+            "logs": [f"Run on VPS host: {cmd}"],
+            "message": "Run the auto-renew command on your VPS host.",
+        }
+
+    logs = []
+    if payload.enabled:
+        await _run_cmd("systemctl", "enable", "--now", "certbot.timer", timeout=10.0)
+        with open(cron_path, "w", encoding="utf-8") as f:
+            f.write(f"SHELL=/bin/sh\nPATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin\n{cron_cmd}\n")
+        os.chmod(cron_path, 0o644)
+        logs.append("Enabled certbot.timer and daily 03:00 auto-renew cron (/etc/cron.d/khqr-ssl-renew).")
+        msg = "Auto-renew SSL enabled (runs daily at 03:00)!"
+    else:
+        await _run_cmd("systemctl", "disable", "--now", "certbot.timer", timeout=10.0)
+        if os.path.exists(cron_path):
+            os.unlink(cron_path)
+        logs.append("Disabled certbot.timer and removed /etc/cron.d/khqr-ssl-renew.")
+        msg = "Auto-renew SSL disabled."
+
+    return {"ok": True, "ssl_auto_renew": bool(payload.enabled), "logs": logs, "message": msg}
 
 
 @router.post("/api/v1/admin/telegram/get-chats", tags=["Admin — Settings & Integrations"])

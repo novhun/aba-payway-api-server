@@ -474,5 +474,11 @@
   "save_login_path_btn": "保存登录路径",
   "random_path_generated": "已生成路径:",
   "random_port_msg": "随机端口已就绪:",
-  "open_firewall_btn": "放行防火墙"
+  "open_firewall_btn": "放行防火墙",
+  "nginx_installed_badge": "Nginx 已启用",
+  "ssl_auto_renew_on": "自动续期已开",
+  "renew_ssl_btn": "续期 SSL",
+  "renewing_ssl_btn": "正在续期 SSL...",
+  "auto_renew_on_btn": "自动续期 SSL：已开",
+  "set_auto_renew_btn": "设置自动续期 SSL"
 }

@@ -474,5 +474,11 @@
   "save_login_path_btn": "Save Login Path",
   "random_path_generated": "Generated path:",
   "random_port_msg": "Random port ready:",
-  "open_firewall_btn": "Open Firewall"
+  "open_firewall_btn": "Open Firewall",
+  "nginx_installed_badge": "Nginx Active",
+  "ssl_auto_renew_on": "Auto-Renew ON",
+  "renew_ssl_btn": "Renew SSL",
+  "renewing_ssl_btn": "Renewing SSL...",
+  "auto_renew_on_btn": "Auto-Renew SSL: ON",
+  "set_auto_renew_btn": "Set Auto-Renew SSL"
 }

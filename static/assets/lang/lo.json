@@ -474,5 +474,11 @@
   "save_login_path_btn": "ບັນທຶກເສັ້ນທາງ",
   "random_path_generated": "ສ້າງເສັ້ນທາງແລ້ວ:",
   "random_port_msg": "Port ສຸ່ມພ້ອມແລ້ວ:",
-  "open_firewall_btn": "ເປີດ Firewall"
+  "open_firewall_btn": "ເປີດ Firewall",
+  "nginx_installed_badge": "Nginx ເປີດໃຊ້",
+  "ssl_auto_renew_on": "ຕໍ່ SSL ອັດຕະໂນມັດ ເປີດ",
+  "renew_ssl_btn": "ຕໍ່ອາຍຸ SSL",
+  "renewing_ssl_btn": "ກຳລັງຕໍ່ SSL...",
+  "auto_renew_on_btn": "ຕໍ່ SSL ອັດຕະໂນມັດ: ເປີດ",
+  "set_auto_renew_btn": "ຕັ້ງຄ່າຕໍ່ SSL ອັດຕະໂນມັດ"
 }

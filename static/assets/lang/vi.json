@@ -474,5 +474,11 @@
   "save_login_path_btn": "Lưu đường dẫn",
   "random_path_generated": "Đã tạo đường dẫn:",
   "random_port_msg": "Cổng ngẫu nhiên sẵn sàng:",
-  "open_firewall_btn": "Mở Firewall"
+  "open_firewall_btn": "Mở Firewall",
+  "nginx_installed_badge": "Nginx Đang bật",
+  "ssl_auto_renew_on": "Tự gia hạn BẬT",
+  "renew_ssl_btn": "Gia hạn SSL",
+  "renewing_ssl_btn": "Đang gia hạn SSL...",
+  "auto_renew_on_btn": "Tự gia hạn SSL: BẬT",
+  "set_auto_renew_btn": "Bật tự gia hạn SSL"
 }
