@@ -1,6 +1,8 @@
 import sys
 import os
+import re
 import sqlite3
+import urllib.parse
 import asyncio
 import ipaddress
 from contextlib import asynccontextmanager
@@ -31,6 +33,7 @@ from service.fast_cache import (
     get_api_key_name,
     get_cached_ip_country,
     set_cached_ip_country,
+    get_security_policy,
 )
 
 # Shared HTTP client for IP geolocation lookups
@@ -80,6 +83,33 @@ async def log_request(path: str, method: str, ip: str, token_name: str = None):
     except Exception:
         pass
 
+_SENSITIVE_PATH_RE = re.compile(
+    r"(?i)(?:^|/)\.(?:env|git|htaccess|htpasswd|svn|hg)(?:[/.]|$)"
+    r"|\.(?:db|sqlite|sqlite3|db-wal|db-shm|sql|bak|py|pyc|sh|ini|log)$"
+    r"|(?:^|/)(?:wp-login\.php|wp-admin|xmlrpc\.php|phpmyadmin)(?:/|$)"
+    r"|\.\."
+)
+_SQLI_PROBE_RE = re.compile(
+    r"(?i)(?:\bunion\b[\s/*+]+\bselect\b"
+    r"|\bselect\b[\s/*+]+.+\bfrom\b[\s/*+]+(?:information_schema|sqlite_master|pg_catalog|mysql\.)"
+    r"|\bdrop\b[\s/*+]+(?:table|database)\b"
+    r"|\b(?:sleep|benchmark|pg_sleep)\s*\("
+    r"|\bxp_cmdshell\b"
+    r"|\bor\b\s+['\"]?\d+['\"]?\s*=\s*['\"]?\d+"
+    r"|;\s*--)"
+)
+
+
+def _is_blocked_probe(raw_path: str, raw_query: str) -> Optional[str]:
+    decoded_path = urllib.parse.unquote(raw_path or "")
+    decoded_query = urllib.parse.unquote(raw_query or "")
+    if _SENSITIVE_PATH_RE.search(decoded_path):
+        return "Access to sensitive file or path is blocked."
+    if _SQLI_PROBE_RE.search(decoded_path) or _SQLI_PROBE_RE.search(decoded_query):
+        return "Suspicious query pattern blocked."
+    return None
+
+
 class APILoggingMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         ip = request.client.host if request.client else "Unknown"
@@ -88,9 +118,36 @@ class APILoggingMiddleware(BaseHTTPMiddleware):
         if ip != "Unknown" and await is_ip_banned(ip):
             return JSONResponse(status_code=403, content={"detail": "Your IP has been banned."})
 
+        # Enforce configurable HTTP method allowlist + .env/SQLi probe shield
+        policy = await get_security_policy()
+        path = request.url.path
+        if policy.get("sec_block_sensitive"):
+            reason = _is_blocked_probe(path, request.url.query)
+            if reason:
+                return JSONResponse(status_code=403, content={"detail": reason})
+        if policy.get("sec_block_methods") and request.method.upper() not in policy.get("sec_allowed_methods", ()):
+            return JSONResponse(
+                status_code=405,
+                content={"detail": f"HTTP method '{request.method.upper()}' is not allowed."},
+                headers={"Allow": ", ".join(policy.get("sec_allowed_methods", ()))},
+            )
+
         response = await call_next(request)
 
-        path = request.url.path
+        # Apply configurable security headers
+        if policy.get("sec_headers_enabled"):
+            response.headers.setdefault("X-Content-Type-Options", "nosniff")
+            response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+            response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+            response.headers.setdefault("X-XSS-Protection", "1; mode=block")
+            # Keep checkout QR iframe embeddable on merchant sites
+            if not path.startswith("/api/v1/payment/qr-code/verify/"):
+                response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        if policy.get("sec_hsts_enabled"):
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        if policy.get("sec_hide_server") and "server" in response.headers:
+            del response.headers["server"]
+
         if not path.startswith(_SKIP_LOG_PREFIXES):
             api_key = request.headers.get("x-api-key")
             token_name = await get_api_key_name(api_key) if api_key else None

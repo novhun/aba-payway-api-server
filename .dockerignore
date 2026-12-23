@@ -6,6 +6,12 @@ __pycache__/
 .Python
 env/
 .env
+.env.*
 .git/
 aba_automation.db
+aba_automation.db-wal
+aba_automation.db-shm
+*.db
+*.sqlite
+*.sqlite3
 .DS_Store

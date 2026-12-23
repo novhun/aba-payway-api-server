@@ -24,6 +24,11 @@ APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEFAULT_REPO_URL="https://github.com/novhun/aba-payway-api-server.git"
 DEFAULT_GIT_USER="novhun"
 AUTO_DEPLOY=0
+AUTO_ASSUME_YES=0
+SELECTED_DB_MODE=""
+SELECTED_DB_URL=""
+SELECTED_PORT=""
+SELECTED_LOGIN_PATH=""
 GENERATED_ADMIN_USER=""
 GENERATED_ADMIN_PASS=""
 CREDS_COPIED_STATUS=""
@@ -79,12 +84,25 @@ get_env_var() {
     fi
 }
 
-# Silent APT installer helper
+# Cross-distro silent package installer helper (Ubuntu/Debian, RHEL/CentOS/Fedora, Alpine, Arch)
 apt_install() {
-    export DEBIAN_FRONTEND=noninteractive
-    export NEEDRESTART_MODE=a
-    apt-get update -y -q >/dev/null 2>&1 || apt-get update -y
-    apt-get install -y -q -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "$@" >/dev/null 2>&1 || apt-get install -y "$@"
+    if command -v apt-get >/dev/null 2>&1; then
+        export DEBIAN_FRONTEND=noninteractive
+        export NEEDRESTART_MODE=a
+        apt-get update -y -q >/dev/null 2>&1 || apt-get update -y
+        apt-get install -y -q -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "$@" >/dev/null 2>&1 || apt-get install -y "$@"
+    elif command -v dnf >/dev/null 2>&1; then
+        dnf install -y -q "$@" >/dev/null 2>&1 || dnf install -y "$@"
+    elif command -v yum >/dev/null 2>&1; then
+        yum install -y -q "$@" >/dev/null 2>&1 || yum install -y "$@"
+    elif command -v apk >/dev/null 2>&1; then
+        apk add --no-cache "$@" >/dev/null 2>&1 || apk add --no-cache "$@"
+    elif command -v pacman >/dev/null 2>&1; then
+        pacman -Sy --noconfirm "$@" >/dev/null 2>&1 || pacman -Sy --noconfirm "$@"
+    else
+        echo -e "${RED}❌ No supported package manager found (apt, dnf, yum, apk, pacman). Please install manually: $*${NC}"
+        return 1
+    fi
 }
 
 # Auto-Locate or Clone Project Repository (Fixes missing requirements.txt error)
@@ -135,7 +153,7 @@ ensure_project_files() {
 print_banner() {
     clear
     echo -e "${CYAN}==============================================================================${NC}"
-    echo -e "${GREEN}${BOLD}       ABA PayWay Web-Automation Engine - VPS All-In-One Manager       ${NC}"
+    echo -e "${GREEN}${BOLD}              KHQR PAY Web-Automation Engine - VPS Manager              ${NC}"
     echo -e "${CYAN}==============================================================================${NC}"
     echo -e " Directory:  ${PURPLE}$APP_DIR${NC}"
     echo -e " Repository: ${BLUE}$DEFAULT_REPO_URL${NC}"
@@ -163,16 +181,32 @@ check_install_git() {
     echo -e "${GREEN}✅ Git installed successfully: $(git --version)${NC}"
 }
 
-# Auto-Check & Install Python 3, Pip & Venv (Skips if already present)
+# Auto-Check & Install Python 3, Pip & Venv (Cross-distro, skips if already present)
 check_install_python() {
-    if command -v python3 &> /dev/null && command -v pip3 &> /dev/null && python3 -m venv --help &> /dev/null; then
+    if command -v python3 &> /dev/null && python3 -m pip --version &> /dev/null && python3 -m venv --help &> /dev/null; then
         echo -e "${GREEN}✅ Python 3 & Venv already installed: $(python3 --version)${NC}"
         return 0
     fi
 
     echo -e "\n${BLUE}🐍 Installing Python 3, Pip, and Venv...${NC}"
-    apt_install python3 python3-pip python3-venv python3-dev build-essential
-    echo -e "${GREEN}✅ Python 3 environment installed successfully!${NC}"
+    if command -v apt-get >/dev/null 2>&1; then
+        apt_install python3 python3-pip python3-venv python3-dev build-essential
+    elif command -v dnf >/dev/null 2>&1; then
+        apt_install python3 python3-pip python3-devel gcc gcc-c++ make
+    elif command -v yum >/dev/null 2>&1; then
+        apt_install python3 python3-pip python3-devel gcc gcc-c++ make
+    elif command -v apk >/dev/null 2>&1; then
+        apt_install python3 py3-pip py3-virtualenv python3-dev gcc musl-dev
+    elif command -v pacman >/dev/null 2>&1; then
+        apt_install python python-pip python-virtualenv base-devel
+    else
+        apt_install python3 python3-pip python3-venv
+    fi
+    if ! command -v python3 &> /dev/null; then
+        echo -e "${RED}❌ Failed to install Python 3 automatically.${NC}"
+        exit 1
+    fi
+    echo -e "${GREEN}✅ Python 3 environment installed successfully: $(python3 --version)${NC}"
 }
 
 # Login to Git with Personal Access Token (PAT)
@@ -416,6 +450,97 @@ PYEOF
     fi
 }
 
+# Generate a random unused TCP port in 10000..59999
+pick_random_port() {
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - <<'PYEOF'
+import secrets, socket
+for _ in range(40):
+    p = secrets.randbelow(50000) + 10000
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("0.0.0.0", p))
+            print(p)
+            raise SystemExit(0)
+    except OSError:
+        continue
+print(18080)
+PYEOF
+    else
+        echo $(( 10000 + (RANDOM % 40000) ))
+    fi
+}
+
+# Generate a random multi-segment admin login path (e.g. /p-a7k9m2f1/x4q8p1z2)
+generate_random_login_path() {
+    if command -v python3 >/dev/null 2>&1; then
+        python3 -c "import secrets; s1=secrets.token_hex(4); s2=secrets.token_urlsafe(6).replace('_','x').replace('-','z')[:8]; print(f'/p-{s1}/{s2}')"
+    else
+        echo "/p-$(LC_ALL=C tr -dc 'a-f0-9' < /dev/urandom | head -c 8)/$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom | head -c 8)"
+    fi
+}
+
+# Read active configured port (defaults to 8000)
+get_app_port() {
+    local p="${SELECTED_PORT:-$(get_env_var PORT)}"
+    if [[ "$p" =~ ^[0-9]+$ ]] && [ "$p" -ge 1 ] && [ "$p" -le 65535 ]; then
+        echo "$p"
+    else
+        echo "8000"
+    fi
+}
+
+# Manage secret admin login path directly in the database (show | default | random | /custom/path)
+manage_login_path_cli() {
+    ensure_project_files
+    local action="${1:-show}"
+    local new_val=""
+    if [ "$action" = "default" ] || [ "$action" = "reset" ] || [ "$action" = "/login" ] || [ "$action" = "/" ]; then
+        new_val=""
+    elif [ "$action" = "random" ]; then
+        new_val="$(generate_random_login_path)"
+    elif [ "$action" != "show" ]; then
+        new_val="/$(echo "$action" | sed 's|^/*||;s|/*$||')"
+    fi
+
+    local py_bin="python3"
+    [ -x "$APP_DIR/venv/bin/python" ] && py_bin="$APP_DIR/venv/bin/python"
+
+    LOGIN_ACTION="$action" LOGIN_VAL="$new_val" "$py_bin" - <<'PYEOF'
+import asyncio, os, sys
+from sqlalchemy import select
+from model.database import async_session, Base, engine
+from model.setting import Setting
+
+action = os.environ["LOGIN_ACTION"]
+val = os.environ["LOGIN_VAL"]
+
+async def main():
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    async with async_session() as db:
+        row = (await db.execute(select(Setting).where(Setting.key == "admin_login_path"))).scalar_one_or_none()
+        if action == "show":
+            cur = (row.value if row else "") or ""
+            print(cur if cur else "/login (default)")
+        else:
+            if row:
+                row.value = val
+            else:
+                db.add(Setting(key="admin_login_path", value=val))
+            await db.commit()
+            print(val if val else "/login (default)")
+    await engine.dispose()
+
+asyncio.run(main())
+PYEOF
+    if [ "$action" != "show" ]; then
+        echo -e "${GREEN}✅ Admin login path updated to: ${YELLOW}${BOLD}${new_val:-/login (default)}${NC}"
+        echo -e "${BLUE}ℹ️  Restart service if running to flush the 15s cache immediately.${NC}"
+    fi
+}
+
 # Print & Copy Admin Credentials Box
 print_and_copy_credentials() {
     local user="${1:-$(get_env_var ADMIN_USERNAME)}"
@@ -553,16 +678,21 @@ configure_env() {
     cur_user="$(get_env_var ADMIN_USERNAME)"
     if [ -n "$cur_pass" ] && [ "$cur_pass" != "admin" ] && [ -n "$cur_user" ]; then
         echo -e "${GREEN}✅ Environment (.env) already configured (Admin: ${cur_user}). Keeping existing password.${NC}"
-        set_env_var "PORT" "8000"
+        local keep_port
+        keep_port="$(get_app_port)"
+        set_env_var "PORT" "$keep_port"
         GENERATED_ADMIN_USER="$cur_user"
         GENERATED_ADMIN_PASS="$cur_pass"
+        chmod 600 "$env_file"
         touch "$APP_DIR/aba_automation.db"
-        chmod 666 "$APP_DIR/aba_automation.db"
+        chmod 640 "$APP_DIR/aba_automation.db"
         return 0
     fi
 
     echo -e "\n${BLUE}⚙️  Configuring Environment (.env)...${NC}"
-    set_env_var "PORT" "8000"
+    local target_port
+    target_port="$(get_app_port)"
+    set_env_var "PORT" "$target_port"
 
     local default_gen_pass
     default_gen_pass="$(generate_secure_password 20)"
@@ -591,8 +721,23 @@ configure_env() {
         set_env_var "API_KEY" "sk_$(generate_secure_password 28 | tr -d '@#')"
     fi
 
+    # Apply database selection from auto-deploy wizard / --db flag
+    if [ -n "$SELECTED_DB_MODE" ]; then
+        if [ "$SELECTED_DB_MODE" = "sqlite" ] || [ "$SELECTED_DB_MODE" = "auto" ]; then
+            set_env_var "DATABASE_URL" ""
+            echo -e "${GREEN}🗄️  Database set to Auto SQLite (${APP_DIR}/aba_automation.db).${NC}"
+        elif [ -n "$SELECTED_DB_URL" ]; then
+            set_env_var "DATABASE_URL" "$SELECTED_DB_URL"
+            echo -e "${GREEN}🗄️  Database configured from custom URL.${NC}"
+        fi
+    elif [ -n "${DATABASE_URL:-}" ]; then
+        set_env_var "DATABASE_URL" "$DATABASE_URL"
+        echo -e "${GREEN}🗄️  Database configured from DATABASE_URL environment variable.${NC}"
+    fi
+
+    chmod 600 "$env_file"
     touch "$APP_DIR/aba_automation.db"
-    chmod 666 "$APP_DIR/aba_automation.db"
+    chmod 640 "$APP_DIR/aba_automation.db"
 
     echo -e "${GREEN}✅ Environment configured successfully.${NC}"
     copy_to_clipboard "$ADMIN_PASS" || true
@@ -605,8 +750,10 @@ configure_firewall() {
         return 0
     fi
 
-    if ufw status | grep -q "8000/tcp.*ALLOW"; then
-        echo -e "${GREEN}✅ Firewall rules already configured. Skipping.${NC}"
+    local app_port
+    app_port="$(get_app_port)"
+    if ufw status | grep -q "${app_port}/tcp.*ALLOW"; then
+        echo -e "${GREEN}✅ Firewall rules already configured (Port ${app_port}). Skipping.${NC}"
         return 0
     fi
 
@@ -614,9 +761,9 @@ configure_firewall() {
     ufw allow 22/tcp comment 'SSH' >/dev/null 2>&1 || true
     ufw allow 80/tcp comment 'HTTP' >/dev/null 2>&1 || true
     ufw allow 443/tcp comment 'HTTPS' >/dev/null 2>&1 || true
-    ufw allow 8000/tcp comment 'ABA PayWay API' >/dev/null 2>&1 || true
+    ufw allow "${app_port}/tcp" comment 'KHQR PAY API' >/dev/null 2>&1 || true
     ufw --force enable >/dev/null 2>&1 || true
-    echo -e "${GREEN}✅ Firewall rules updated (Ports 22, 80, 443, 8000 allowed).${NC}"
+    echo -e "${GREEN}✅ Firewall rules updated (Ports 22, 80, 443, ${app_port} allowed).${NC}"
 }
 
 # Install global 'khqr' CLI command (/usr/local/bin, /opt/homebrew/bin, or ~/.local/bin)
@@ -666,20 +813,31 @@ print_deployment_info() {
     admin_user="${admin_user:-admin}"
     admin_pass="${admin_pass:-admin}"
 
+    local db_display
+    db_display="$(get_env_var DATABASE_URL)"
+    if [ -z "$db_display" ]; then
+        db_display="SQLite (Auto: aba_automation.db)"
+    fi
     copy_to_clipboard "$admin_pass" || true
 
+    local app_port
+    app_port="$(get_app_port)"
+    local lp_display="${SELECTED_LOGIN_PATH:-/login}"
     echo -e "\n${CYAN}==============================================================================${NC}"
-    echo -e "${GREEN}${BOLD}🎉 Deployment Complete! Mode: ${YELLOW}[$deploy_type]${NC}"
+    echo -e "${GREEN}${BOLD}                   🔑 KHQR PAY DEPLOYMENT READY                               ${NC}"
     echo -e "${CYAN}------------------------------------------------------------------------------${NC}"
-    echo -e " 👑 Admin UI (v1): ${YELLOW}http://$ip:8000/${NC}"
-    echo -e " 🌐 API Base URL:  ${YELLOW}http://$ip:8000${NC}"
-    echo -e " 📚 Swagger Docs:  ${YELLOW}http://$ip:8000/docs${NC}"
-    echo -e " 🩺 Health Check:  ${YELLOW}http://$ip:8000/status${NC}"
+    echo -e " 👑 Admin UI (v1): ${YELLOW}http://$ip:${app_port}${lp_display}${NC}"
+    echo -e " 🌐 API Base URL:  ${YELLOW}http://$ip:${app_port}${NC}"
+    echo -e " 📚 Swagger Docs:  ${YELLOW}http://$ip:${app_port}/docs${NC}"
+    echo -e " 🩺 Health Check:  ${YELLOW}http://$ip:${app_port}/status${NC}"
     echo -e "${CYAN}------------------------------------------------------------------------------${NC}"
     echo -e " 👤 Admin User:    ${GREEN}${BOLD}$admin_user${NC}"
     echo -e " 🔑 Admin Pass:    ${GREEN}${BOLD}$admin_pass${NC}"
+    echo -e " 🗄️  Database:      ${BLUE}${db_display}${NC}"
+    echo -e " 🔌 Host Port:     ${BLUE}${app_port}${NC}"
+    echo -e " 🔐 Login Path:    ${BLUE}${lp_display}${NC}"
     echo -e " 📋 Clipboard:     ${BLUE}$CREDS_COPIED_STATUS${NC}"
-    echo -e " ⚡ Quick CLI:     ${CYAN}khqr${NC} | ${CYAN}khqr 6${NC} (restart) | ${CYAN}khqr 8${NC} (logs) | ${CYAN}khqr 10${NC} (status) | ${CYAN}khqr 11${NC} (new pass)"
+    echo -e " ⚡ Quick CLI:     ${CYAN}khqr${NC} | ${CYAN}khqr login-path${NC} | ${CYAN}khqr 8${NC} (logs) | ${CYAN}khqr 10${NC} (status) | ${CYAN}khqr 17${NC} (uninstall)"
     echo -e "${CYAN}==============================================================================${NC}"
 }
 
@@ -694,6 +852,7 @@ deploy_docker_mode() {
     check_root
     ensure_project_files
     check_install_git
+    check_install_python
     setup_swap
     install_docker
     configure_env
@@ -778,9 +937,12 @@ deploy_native_mode() {
 
     echo -e "\n${BLUE}⚙️  Configuring Systemd Service (/etc/systemd/system/aba-payway.service)...${NC}"
     SERVICE_FILE="/etc/systemd/system/aba-payway.service"
+    local app_port
+    app_port="$(get_app_port)"
+    ExecStart_cmd="$APP_DIR/venv/bin/uvicorn main:app --host 0.0.0.0 --port ${app_port} --workers 1"
     cat > "$SERVICE_FILE" <<EOF
 [Unit]
-Description=ABA PayWay Web-Automation Engine
+Description=KHQR PAY Web-Automation Engine
 After=network.target
 
 [Service]
@@ -788,7 +950,7 @@ User=root
 WorkingDirectory=$APP_DIR
 Environment="PATH=$APP_DIR/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 Environment="PYTHONUNBUFFERED=1"
-ExecStart=$APP_DIR/venv/bin/uvicorn main:app --host 0.0.0.0 --port 8000 --workers 1
+ExecStart=$ExecStart_cmd
 Restart=always
 RestartSec=5
 
@@ -818,6 +980,8 @@ setup_nginx_ssl() {
     echo -e "${BLUE}📦 Installing Nginx and Certbot...${NC}"
     apt_install nginx certbot python3-certbot-nginx
 
+    local app_port
+    app_port="$(get_app_port)"
     NGINX_CONF="/etc/nginx/sites-available/aba-payway.conf"
     cat > "$NGINX_CONF" <<EOF
 server {
@@ -825,9 +989,12 @@ server {
     server_name $DOMAIN_NAME;
 
     client_max_body_size 50M;
+    server_tokens off;
+    location ~ /\.(env|git|htaccess|htpasswd) { deny all; return 404; }
+    location ~* \.(db|sqlite|sqlite3|db-wal|db-shm|sql|bak|py|sh|ini|log)\$ { deny all; return 404; }
 
     location / {
-        proxy_pass http://127.0.0.1:8000;
+        proxy_pass http://127.0.0.1:${app_port};
         proxy_http_version 1.1;
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection "upgrade";
@@ -1089,6 +1256,326 @@ show_credentials_info() {
     echo ""
 }
 
+# Auto-Deploy Wizard (supports selecting Docker vs Native + Auto DB vs Custom DB)
+deploy_auto_wizard() {
+    local forced_mode="${1:-}"
+    local db_arg="${2:-}"
+
+    check_root
+    AUTO_DEPLOY=1
+
+    # Always auto-install Git & Python first
+    echo -e "\n${CYAN}==============================================================================${NC}"
+    echo -e "${GREEN}${BOLD}        ⚡ KHQR PAY AUTO-DEPLOY & SETUP WIZARD                                ${NC}"
+    echo -e "${CYAN}==============================================================================${NC}"
+    check_install_git
+    check_install_python
+    ensure_project_files
+
+    # Step 1: Choose deployment mode (Docker vs Native)
+    local mode="$forced_mode"
+    if [ -z "$mode" ]; then
+        if [ "$AUTO_ASSUME_YES" = "1" ] || [ ! -t 0 ]; then
+            mode="docker"
+            echo -e "${BLUE}ℹ️  Non-interactive mode: defaulting to Docker deployment.${NC}"
+        else
+            echo -e "\n${PURPLE}${BOLD}Step 1/2 — Select Deployment Mode:${NC}"
+            echo -e " ${GREEN}1)${NC} 🐳 Docker & Docker Compose ${YELLOW}(Recommended)${NC}"
+            echo -e " ${GREEN}2)${NC} 🖥️  Native on VPS (Python venv + Systemd)"
+            read -p "Choose deployment mode [1-2, default: 1]: " m_choice
+            case "${m_choice:-1}" in
+                2|native|vps) mode="native" ;;
+                *) mode="docker" ;;
+            esac
+        fi
+    fi
+
+    # Step 2: Choose database (Auto SQLite vs Custom PostgreSQL / MySQL / URL)
+    if [ -n "$db_arg" ]; then
+        if [ "$db_arg" = "auto" ] || [ "$db_arg" = "sqlite" ]; then
+            SELECTED_DB_MODE="auto"
+            SELECTED_DB_URL=""
+        else
+            SELECTED_DB_MODE="custom"
+            SELECTED_DB_URL="$db_arg"
+        fi
+    elif [ -n "${DATABASE_URL:-}" ]; then
+        SELECTED_DB_MODE="custom"
+        SELECTED_DB_URL="$DATABASE_URL"
+    elif [ "$AUTO_ASSUME_YES" = "1" ] || [ ! -t 0 ]; then
+        SELECTED_DB_MODE="auto"
+        SELECTED_DB_URL=""
+        echo -e "${BLUE}ℹ️  Non-interactive mode: using Auto Database (SQLite).${NC}"
+    else
+        echo -e "\n${PURPLE}${BOLD}Step 2/2 — Select Database Configuration:${NC}"
+        echo -e " ${GREEN}1)${NC} 📄 Auto Database — SQLite (aba_automation.db) ${YELLOW}(Zero Config)${NC}"
+        echo -e " ${GREEN}2)${NC} 🐘 PostgreSQL / Supabase / Neon (postgresql+asyncpg://...)"
+        echo -e " ${GREEN}3)${NC} 🐬 MySQL / MariaDB (mysql+aiomysql://...)"
+        echo -e " ${GREEN}4)${NC} ✏️  Custom SQLAlchemy DATABASE_URL"
+        read -p "Choose database option [1-4, default: 1]: " db_choice
+        case "${db_choice:-1}" in
+            2)
+                echo -e "${CYAN}Example: postgresql+asyncpg://postgres:pass@host:5432/postgres${NC}"
+                read -p "Enter PostgreSQL DATABASE_URL: " SELECTED_DB_URL
+                if [ -n "$SELECTED_DB_URL" ]; then
+                    SELECTED_DB_MODE="custom"
+                else
+                    SELECTED_DB_MODE="auto"
+                    echo -e "${YELLOW}Empty URL — falling back to Auto SQLite database.${NC}"
+                fi
+                ;;
+            3)
+                echo -e "${CYAN}Example: mysql+aiomysql://user:pass@localhost:3306/khqr_pay${NC}"
+                read -p "Enter MySQL DATABASE_URL: " SELECTED_DB_URL
+                if [ -n "$SELECTED_DB_URL" ]; then
+                    SELECTED_DB_MODE="custom"
+                else
+                    SELECTED_DB_MODE="auto"
+                    echo -e "${YELLOW}Empty URL — falling back to Auto SQLite database.${NC}"
+                fi
+                ;;
+            4)
+                read -p "Enter custom async DATABASE_URL: " SELECTED_DB_URL
+                if [ -n "$SELECTED_DB_URL" ]; then
+                    SELECTED_DB_MODE="custom"
+                else
+                    SELECTED_DB_MODE="auto"
+                    echo -e "${YELLOW}Empty URL — falling back to Auto SQLite database.${NC}"
+                fi
+                ;;
+            *)
+                SELECTED_DB_MODE="auto"
+                SELECTED_DB_URL=""
+                ;;
+        esac
+    fi
+
+    # If .env already exists and user explicitly picked a database, persist it cleanly
+    if [ -n "$SELECTED_DB_MODE" ]; then
+        if [ ! -f "$APP_DIR/.env" ]; then
+            if [ -f "$APP_DIR/.env.example" ]; then
+                cp "$APP_DIR/.env.example" "$APP_DIR/.env"
+            else
+                touch "$APP_DIR/.env"
+            fi
+        fi
+        if [ "$SELECTED_DB_MODE" = "auto" ]; then
+            set_env_var "DATABASE_URL" ""
+        elif [ -n "$SELECTED_DB_URL" ]; then
+            set_env_var "DATABASE_URL" "$SELECTED_DB_URL"
+        fi
+    fi
+
+    # Step 3: Choose Host Port (default 8000, custom, or auto-random free port)
+    if [ -n "$FLAG_PORT" ]; then
+        if [ "$FLAG_PORT" = "random" ]; then
+            SELECTED_PORT="$(pick_random_port)"
+            echo -e "${GREEN}🔌 Auto-selected random free port: ${BOLD}${SELECTED_PORT}${NC}"
+        else
+            SELECTED_PORT="$FLAG_PORT"
+        fi
+    elif [ "$AUTO_ASSUME_YES" = "1" ] || [ ! -t 0 ]; then
+        SELECTED_PORT="$(get_app_port)"
+    else
+        echo -e "\n${PURPLE}${BOLD}Step 3/4 — Select Host Port:${NC}"
+        echo -e " ${GREEN}1)${NC} Default Port (8000)"
+        echo -e " ${GREEN}2)${NC} Auto-Random Free Port ${YELLOW}(Recommended for security)${NC}"
+        echo -e " ${GREEN}3)${NC} Custom Port"
+        read -p "Choose port option [1-3, default: 1]: " p_choice
+        case "${p_choice:-1}" in
+            2)
+                SELECTED_PORT="$(pick_random_port)"
+                echo -e "${GREEN}🔌 Selected random free port: ${BOLD}${SELECTED_PORT}${NC}"
+                ;;
+            3)
+                read -p "Enter custom port (1-65535): " custom_p
+                if [[ "$custom_p" =~ ^[0-9]+$ ]] && [ "$custom_p" -ge 1 ] && [ "$custom_p" -le 65535 ]; then
+                    SELECTED_PORT="$custom_p"
+                else
+                    SELECTED_PORT="8000"
+                    echo -e "${YELLOW}Invalid port — using default 8000.${NC}"
+                fi
+                ;;
+            *) SELECTED_PORT="8000" ;;
+        esac
+    fi
+    set_env_var "PORT" "$SELECTED_PORT"
+
+    # Step 4: Choose Secret Admin Login Path (default /login, custom, or random)
+    if [ -n "$FLAG_LOGIN_PATH" ]; then
+        if [ "$FLAG_LOGIN_PATH" = "random" ]; then
+            SELECTED_LOGIN_PATH="$(generate_random_login_path)"
+        elif [ "$FLAG_LOGIN_PATH" = "default" ] || [ "$FLAG_LOGIN_PATH" = "/login" ] || [ "$FLAG_LOGIN_PATH" = "/" ]; then
+            SELECTED_LOGIN_PATH=""
+        else
+            SELECTED_LOGIN_PATH="/$(echo "$FLAG_LOGIN_PATH" | sed 's|^/*||;s|/*$||')"
+        fi
+    elif [ "$AUTO_ASSUME_YES" = "1" ] || [ ! -t 0 ]; then
+        SELECTED_LOGIN_PATH=""
+    else
+        echo -e "\n${PURPLE}${BOLD}Step 4/4 — Select Admin Login Path:${NC}"
+        echo -e " ${GREEN}1)${NC} Default (/ and /login)"
+        echo -e " ${GREEN}2)${NC} Auto-Random Secret Path ${YELLOW}(e.g. /p-a1b2c3d4/x9y8z7w6 — hides / and /login with 404)${NC}"
+        echo -e " ${GREEN}3)${NC} Custom Secret Path (e.g. /my-team/portal)"
+        read -p "Choose login path option [1-3, default: 1]: " lp_choice
+        case "${lp_choice:-1}" in
+            2)
+                SELECTED_LOGIN_PATH="$(generate_random_login_path)"
+                echo -e "${GREEN}🔐 Generated secret login path: ${BOLD}${SELECTED_LOGIN_PATH}${NC}"
+                ;;
+            3)
+                read -p "Enter custom login path (e.g. /sec/portal): " custom_lp
+                if [ -n "$custom_lp" ]; then
+                    SELECTED_LOGIN_PATH="/$(echo "$custom_lp" | sed 's|^/*||;s|/*$||')"
+                else
+                    SELECTED_LOGIN_PATH=""
+                fi
+                ;;
+            *) SELECTED_LOGIN_PATH="" ;;
+        esac
+    fi
+
+    if [ "$mode" = "native" ]; then
+        deploy_native_mode
+    else
+        deploy_docker_mode
+    fi
+
+    # Save chosen secret login path into DB once service is ready
+    if [ -n "$SELECTED_LOGIN_PATH" ]; then
+        manage_login_path_cli "$SELECTED_LOGIN_PATH" >/dev/null 2>&1 || true
+    fi
+}
+
+# Full System Uninstaller (Docker, Systemd, Nginx, Firewall, CLI, App Dir, optional backup)
+uninstall_full_system() {
+    check_root
+    echo -e "\n${RED}${BOLD}==============================================================================${NC}"
+    echo -e "${RED}${BOLD}              🗑️  FULL UNINSTALL — KHQR PAY SYSTEM                            ${NC}"
+    echo -e "${RED}${BOLD}==============================================================================${NC}"
+    echo -e " This will stop and remove:"
+    echo -e "  • Docker container, images & volumes (if deployed via Docker)"
+    echo -e "  • Systemd service (/etc/systemd/system/aba-payway.service)"
+    echo -e "  • Nginx site config (/etc/nginx/sites-*/aba-payway.conf)"
+    echo -e "  • UFW firewall rule for port 8000"
+    echo -e "  • Global CLI command ('khqr')"
+    echo -e "  • Optionally: app directory (${YELLOW}$APP_DIR${NC}), database, .env & Playwright cache"
+    echo -e "${CYAN}------------------------------------------------------------------------------${NC}"
+
+    if [ "$AUTO_ASSUME_YES" != "1" ]; then
+        read -p "Type UNINSTALL to confirm full removal: " confirm_word
+        if [ "$confirm_word" != "UNINSTALL" ]; then
+            echo -e "${GREEN}Uninstall cancelled. Nothing was removed.${NC}"
+            return 0
+        fi
+    fi
+
+    # Optional backup of database and .env before deleting
+    if [ -f "$APP_DIR/aba_automation.db" ] || [ -f "$APP_DIR/.env" ]; then
+        local do_backup="Y"
+        if [ "$AUTO_ASSUME_YES" != "1" ] && [ -t 0 ]; then
+            read -p "Backup .env and aba_automation.db to /root before uninstalling? [Y/n]: " do_backup
+            do_backup="${do_backup:-Y}"
+        else
+            do_backup="N"
+        fi
+        if [[ "$do_backup" =~ ^[Yy]$ ]]; then
+            local bk_dir="/root/khqr-pay-backup-$(date +%Y%m%d-%H%M%S)"
+            mkdir -p "$bk_dir"
+            [ -f "$APP_DIR/.env" ] && cp "$APP_DIR/.env" "$bk_dir/.env"
+            [ -f "$APP_DIR/aba_automation.db" ] && cp "$APP_DIR/aba_automation.db" "$bk_dir/aba_automation.db"
+            [ -f "$APP_DIR/aba_automation.db-wal" ] && cp "$APP_DIR/aba_automation.db-wal" "$bk_dir/aba_automation.db-wal"
+            echo -e "${GREEN}✅ Backup saved to: ${BOLD}$bk_dir${NC}"
+        fi
+    fi
+
+    # 1. Stop & remove Docker stack
+    if command -v docker &>/dev/null; then
+        if [ -f "$APP_DIR/docker-compose.yml" ]; then
+            echo -e "${BLUE}🐳 Stopping & removing Docker containers, volumes & local images...${NC}"
+            (cd "$APP_DIR" && docker compose down -v --rmi local --remove-orphans >/dev/null 2>&1) || true
+        fi
+        if [ -f "/opt/aba-payway/docker-compose.yml" ] && [ "$APP_DIR" != "/opt/aba-payway" ]; then
+            (cd "/opt/aba-payway" && docker compose down -v --rmi local --remove-orphans >/dev/null 2>&1) || true
+        fi
+    fi
+
+    # 2. Stop, disable & remove Systemd service
+    if [ -f "/etc/systemd/system/aba-payway.service" ] || systemctl list-unit-files 2>/dev/null | grep -q "aba-payway.service"; then
+        echo -e "${BLUE}⚙️  Removing Systemd service (aba-payway)...${NC}"
+        systemctl stop aba-payway >/dev/null 2>&1 || true
+        systemctl disable aba-payway >/dev/null 2>&1 || true
+        rm -f /etc/systemd/system/aba-payway.service
+        systemctl daemon-reload >/dev/null 2>&1 || true
+    fi
+
+    # 3. Remove Nginx site configuration
+    if [ -f "/etc/nginx/sites-enabled/aba-payway.conf" ] || [ -f "/etc/nginx/sites-available/aba-payway.conf" ]; then
+        echo -e "${BLUE}🌐 Removing Nginx site configuration...${NC}"
+        rm -f /etc/nginx/sites-enabled/aba-payway.conf /etc/nginx/sites-available/aba-payway.conf
+        if command -v nginx &>/dev/null; then
+            nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1 || true
+        fi
+    fi
+
+    # 4. Remove UFW firewall rule for port 8000
+    if command -v ufw &>/dev/null && ufw status 2>/dev/null | grep -q "8000/tcp"; then
+        echo -e "${BLUE}🛡️  Removing UFW rule for port 8000/tcp...${NC}"
+        ufw --force delete allow 8000/tcp >/dev/null 2>&1 || true
+    fi
+
+    # 5. Remove global 'khqr' CLI binary
+    for cli_path in /usr/local/bin/khqr /opt/homebrew/bin/khqr "$HOME/.local/bin/khqr"; do
+        if [ -f "$cli_path" ]; then
+            rm -f "$cli_path"
+            echo -e "${GREEN}✅ Removed CLI: $cli_path${NC}"
+        fi
+    done
+
+    # 6. Remove Playwright Chromium cache
+    local remove_pw="Y"
+    if [ "$AUTO_ASSUME_YES" != "1" ] && [ -t 0 ]; then
+        read -p "Remove Playwright browser cache (/root/.cache/ms-playwright)? [y/N]: " remove_pw
+        remove_pw="${remove_pw:-N}"
+    fi
+    if [[ "$remove_pw" =~ ^[Yy]$ ]] && [ -d "/root/.cache/ms-playwright" ]; then
+        rm -rf /root/.cache/ms-playwright
+        echo -e "${GREEN}✅ Removed Playwright browser cache.${NC}"
+    fi
+
+    # 7. Remove application directory safely
+    local remove_dir="Y"
+    if [ "$AUTO_ASSUME_YES" != "1" ] && [ -t 0 ]; then
+        read -p "Delete application folder '$APP_DIR' (code, venv, .env, DB)? [y/N]: " remove_dir
+        remove_dir="${remove_dir:-N}"
+    fi
+
+    if [[ "$remove_dir" =~ ^[Yy]$ ]]; then
+        for target_dir in "$APP_DIR" "/opt/aba-payway"; do
+            if [ -d "$target_dir" ] && [ "$target_dir" != "/" ] && [ "$target_dir" != "/root" ] && [ "$target_dir" != "/home" ] && [ "$target_dir" != "$HOME" ] && [ "$target_dir" != "/opt" ]; then
+                if [ -f "$target_dir/main.py" ] && [ -f "$target_dir/requirements.txt" ]; then
+                    cd /
+                    rm -rf "$target_dir"
+                    echo -e "${GREEN}✅ Deleted application folder: $target_dir${NC}"
+                fi
+            fi
+        done
+    fi
+
+    # 8. Optional swapfile removal
+    if [ -f "/swapfile" ] && [ "$AUTO_ASSUME_YES" != "1" ] && [ -t 0 ]; then
+        read -p "Remove 2GB /swapfile created by installer? [y/N]: " remove_swap
+        if [[ "$remove_swap" =~ ^[Yy]$ ]]; then
+            swapoff /swapfile >/dev/null 2>&1 || true
+            rm -f /swapfile
+            sed -i '\|/swapfile|d' /etc/fstab 2>/dev/null || true
+            echo -e "${GREEN}✅ Removed /swapfile.${NC}"
+        fi
+    fi
+
+    echo -e "\n${GREEN}${BOLD}🎉 KHQR PAY system has been completely uninstalled!${NC}"
+}
+
 # Main Interactive Menu
 main_menu() {
     ensure_project_files
@@ -1108,14 +1595,15 @@ main_menu() {
         echo -e " ${GREEN}9)${NC} 📥 Update Code & Rebuild (Git Pull + Auto-reload)"
         echo -e " ${GREEN}10)${NC} 🩺 Check Health & Status (System, Ports, API)"
         echo -e " ${GREEN}11)${NC} 🔑 Reset Admin Password (Database + Copy)"
-        echo -e " ${GREEN}12)${NC} ⚡ Auto-Deploy (Docker + Gen Admin Password + Copy)"
+        echo -e " ${GREEN}12)${NC} ⚡ Auto-Deploy Wizard (Select Docker/Native + DB + Gen Password)"
         echo -e " ${GREEN}13)${NC} 📋 Show URLs & Admin Credentials (Copy Password)"
         echo -e " ${GREEN}14)${NC} 💻 Install Global 'khqr' CLI Command"
         echo -e " ${GREEN}15)${NC} 👤 Create New Admin User (Database + Copy Password)"
         echo -e " ${GREEN}16)${NC} 📜 List Database Admin Users"
+        echo -e " ${RED}17)${NC} 🗑️  Uninstall Full System (Stop, Remove Services, CLI & Data)"
         echo -e " ${RED}0)${NC} 🚪 Exit"
         echo -e "${CYAN}------------------------------------------------------------------------------${NC}"
-        read -p "Select an option [0-16]: " choice
+        read -p "Select an option [0-17]: " choice
 
         case $choice in
             1)
@@ -1163,8 +1651,7 @@ main_menu() {
                 read -p "Press Enter to return to menu..."
                 ;;
             12)
-                AUTO_DEPLOY=1
-                deploy_docker_mode
+                deploy_auto_wizard
                 read -p "Press Enter to return to menu..."
                 ;;
             13)
@@ -1183,12 +1670,17 @@ main_menu() {
                 list_admins_cli
                 read -p "Press Enter to return to menu..."
                 ;;
+            17)
+                uninstall_full_system
+                read -p "Press Enter to exit..."
+                exit 0
+                ;;
             0)
                 echo -e "${GREEN}👋 Exiting... Have a great day!${NC}"
                 exit 0
                 ;;
             *)
-                echo -e "${RED}❌ Invalid option. Please select 0-16.${NC}"
+                echo -e "${RED}❌ Invalid option. Please select 0-17.${NC}"
                 sleep 1
                 ;;
         esac
@@ -1212,18 +1704,60 @@ print_help() {
     echo -e "  ${GREEN}khqr 9${NC}  | update, pull, -u Git pull & rebuild/restart active service"
     echo -e "  ${GREEN}khqr 10${NC} | status, health   Check system, packages, service & /status API"
     echo -e "  ${GREEN}khqr 11${NC} | password [u] [p] Reset admin password in DB, copy & sync"
-    echo -e "  ${GREEN}khqr 12${NC} | auto, -a         Non-interactive auto deploy (Docker + gen password + copy)"
+    echo -e "  ${GREEN}khqr 12${NC} | auto, --auto, -a Auto-deploy wizard (Git+Python, Docker/Native, Auto/Custom DB)"
     echo -e "  ${GREEN}khqr 13${NC} | info, creds      Show URLs & Admin credentials (+ copy password)"
     echo -e "  ${GREEN}khqr 14${NC} | install          Install global 'khqr' command"
     echo -e "  ${GREEN}khqr 15${NC} | create-admin [u] [p] Create new admin user in database (+ copy password)"
     echo -e "  ${GREEN}khqr 16${NC} | admins, admin-list List all database admin users"
+    echo -e "  ${GREEN}khqr 17${NC} | uninstall        Full system uninstall (Docker, Systemd, Nginx, CLI & data)"
+    echo -e "  ${GREEN}khqr login-path [mode]${NC}     View or change admin login path (show|default|random|/path)"
     echo -e "  ${GREEN}khqr delete-admin <u>${NC}      Delete an admin user from database"
     echo -e "  ${GREEN}khqr start${NC}                 Start deployed service"
-    echo -e "  ${GREEN}khqr auto-native${NC}           Non-interactive auto deploy (Native Systemd + gen password)"
+    echo -e "  ${GREEN}khqr auto-docker${NC}           Non-interactive auto deploy (Docker + Auto DB)"
+    echo -e "  ${GREEN}khqr auto-native${NC}           Non-interactive auto deploy (Native Systemd + Auto DB)"
+    echo -e ""
+    echo -e "${CYAN}Auto-deploy flags:${NC}"
+    echo -e "  ${YELLOW}sudo bash host.sh --auto${NC}                       Interactive wizard (Docker/Native + DB)"
+    echo -e "  ${YELLOW}sudo bash host.sh --auto --docker --db=auto -y${NC} Fully unattended Docker + SQLite"
+    echo -e "  ${YELLOW}sudo bash host.sh --auto --native --db=<URL> -y${NC} Fully unattended Native + Custom DB"
+    echo -e "  ${YELLOW}sudo bash host.sh --uninstall${NC}                  Full uninstall (add -y to skip prompts)"
 }
 
-# CLI Argument handling (supports numbers 0-14, words, and --flags)
-cmd="${1:-}"
+# Pre-parse optional flags (--yes/-y, --docker, --native, --db=<val>, --port=<num|random>, --login-path=<path|random|default>)
+FLAG_MODE=""
+FLAG_DB=""
+FLAG_PORT=""
+FLAG_LOGIN_PATH=""
+POS_ARGS=()
+for arg in "$@"; do
+    case "$arg" in
+        -y|--yes) AUTO_ASSUME_YES=1 ;;
+        --db=*) FLAG_DB="${arg#--db=}" ;;
+        --port=*) FLAG_PORT="${arg#--port=}" ;;
+        --login-path=*) FLAG_LOGIN_PATH="${arg#--login-path=}" ;;
+        --docker)
+            if [ "${#POS_ARGS[@]}" -eq 0 ]; then
+                POS_ARGS+=("$arg")
+            else
+                FLAG_MODE="docker"
+            fi
+            ;;
+        --native|--vps)
+            if [ "${#POS_ARGS[@]}" -eq 0 ]; then
+                POS_ARGS+=("$arg")
+            else
+                FLAG_MODE="native"
+            fi
+            ;;
+        *) POS_ARGS+=("$arg") ;;
+    esac
+done
+
+# CLI Argument handling (supports numbers 0-17, words, and --flags)
+cmd="${POS_ARGS[0]:-}"
+arg2="${POS_ARGS[1]:-}"
+arg3="${POS_ARGS[2]:-}"
+arg4="${POS_ARGS[3]:-}"
 case "$cmd" in
     "")
         ensure_project_files
@@ -1244,8 +1778,8 @@ case "$cmd" in
     3|git|token|login|--token|--login|-t)
         check_root
         ensure_project_files
-        if [ -n "${2:-}" ]; then
-            login_git_token "$2" "${3:-}"
+        if [ -n "$arg2" ]; then
+            login_git_token "$arg2" "$arg3"
         else
             setup_git_auth
         fi
@@ -1286,29 +1820,39 @@ case "$cmd" in
         exit 0
         ;;
     11|password|pass|reset-password|gen-password|--reset-password|--gen-password)
-        reset_admin_password "${2:-}" "${3:-}"
+        reset_admin_password "$arg2" "$arg3"
         exit 0
         ;;
     15|create-admin|admin-create|add-admin|--create-admin)
-        create_new_admin_cli "${2:-}" "${3:-}" "${4:-ADMIN}"
+        create_new_admin_cli "$arg2" "$arg3" "${arg4:-ADMIN}"
         exit 0
         ;;
     16|admins|admin-list|list-admins|--admins)
         list_admins_cli
         exit 0
         ;;
-    delete-admin|admin-delete|--delete-admin)
-        run_manage_admin delete "${2:-}"
+    17|uninstall|remove|--uninstall|--remove)
+        uninstall_full_system
         exit 0
         ;;
-    12|auto|auto-docker|--auto|--auto-docker|-a)
-        AUTO_DEPLOY=1
-        deploy_docker_mode
+    login-path|--login-path-cmd)
+        manage_login_path_cli "${arg2:-show}"
+        exit 0
+        ;;
+    delete-admin|admin-delete|--delete-admin)
+        run_manage_admin delete "$arg2"
+        exit 0
+        ;;
+    12|auto|--auto|-a)
+        deploy_auto_wizard "$FLAG_MODE" "$FLAG_DB"
+        exit 0
+        ;;
+    auto-docker|--auto-docker)
+        deploy_auto_wizard "docker" "$FLAG_DB"
         exit 0
         ;;
     auto-native|--auto-native)
-        AUTO_DEPLOY=1
-        deploy_native_mode
+        deploy_auto_wizard "native" "$FLAG_DB"
         exit 0
         ;;
     13|info|creds|credentials|--info|--creds)

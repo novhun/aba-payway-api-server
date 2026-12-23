@@ -1,6 +1,8 @@
 import asyncio
 import os
+import re
 import secrets
+import socket
 import sys
 import time
 from datetime import datetime, timedelta
@@ -41,10 +43,15 @@ from service.admin_auth import (
     verify_totp_code,
 )
 from service.fast_cache import (
+    get_admin_login_path,
     get_cached_dropdown,
+    get_security_policy,
+    invalidate_admin_login_path,
     invalidate_api_keys,
     invalidate_banned_ips,
     invalidate_dropdown,
+    invalidate_security_policy,
+    parse_allowed_methods,
     set_cached_dropdown,
 )
 from service.playwright_worker import get_browser_stats
@@ -358,6 +365,9 @@ async def _fetch_settings_payload(db) -> dict:
         "telegram_enabled": settings_map.get("telegram_enabled", "false").lower() == "true",
         "telegram_notify_success": settings_map.get("telegram_notify_success", "true").lower() == "true",
         "telegram_notify_create": settings_map.get("telegram_notify_create", "false").lower() == "true",
+        "custom_domain": settings_map.get("custom_domain", ""),
+        "server_ip": settings_map.get("server_ip", ""),
+        "domain_ssl": settings_map.get("domain_ssl", "true").lower() == "true",
         "db_size_bytes": _get_db_size_bytes(),
     }
 
@@ -408,6 +418,40 @@ class SettingsUpdateRequest(BaseModel):
     telegram_enabled: Optional[bool] = False
     telegram_notify_success: Optional[bool] = True
     telegram_notify_create: Optional[bool] = False
+    custom_domain: Optional[str] = None
+    server_ip: Optional[str] = None
+    domain_ssl: Optional[bool] = None
+
+
+class DomainCheckRequest(BaseModel):
+    domain: str
+    server_ip: Optional[str] = ""
+
+
+class DomainSaveRequest(BaseModel):
+    custom_domain: str = ""
+    server_ip: str = ""
+    domain_ssl: bool = True
+    add_to_cors: bool = True
+
+
+class DomainInstallSslRequest(BaseModel):
+    domain: str
+    email: Optional[str] = ""
+    port: Optional[int] = None
+    install_ssl: bool = True
+
+
+class SecurityPolicyUpdateRequest(BaseModel):
+    sec_headers_enabled: bool = True
+    sec_hsts_enabled: bool = False
+    sec_hide_server: bool = True
+    sec_block_methods: bool = True
+    sec_block_sensitive: bool = True
+    sec_allowed_methods: list = ["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"]
+
+
+_ssl_lock = asyncio.Lock()
 
 
 class TelegramGetChatsRequest(BaseModel):
@@ -597,8 +641,125 @@ async def disable_2fa(payload: TwoFactorDisableRequest, user: dict = Depends(get
     return {"ok": True, "totp_enabled": False, "token": new_token, "message": "2FA disabled."}
 
 
+_RESERVED_PATH_PREFIXES = {
+    "api", "assets", "docs", "redoc", "openapi.json", "health", "status",
+    "sw.js", "manifest.webmanifest", "manifest.json", "favicon.ico", "apple-touch-icon.png",
+}
+
+
+def normalize_login_path(raw: str) -> str:
+    """
+    Returns "" for default (/ and /login), or a validated multi-segment path like "/a7k9m2/x4q8p1".
+    Raises HTTPException(400) if invalid or reserved.
+    """
+    p = (raw or "").strip().split("?", 1)[0].split("#", 1)[0].strip("/")
+    if not p or p.lower() == "login":
+        return ""
+    segments = [seg for seg in p.split("/") if seg]
+    if len(segments) > 4:
+        raise HTTPException(status_code=400, detail="Login path supports at most 4 segments (e.g. /sec/portal).")
+    if segments[0].lower() in _RESERVED_PATH_PREFIXES:
+        raise HTTPException(status_code=400, detail=f"Path prefix '/{segments[0]}' is reserved.")
+    for seg in segments:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{2,32}", seg):
+            raise HTTPException(
+                status_code=400,
+                detail="Each path segment must be 2–32 chars using letters, numbers, '-' or '_'.",
+            )
+    return "/" + "/".join(segments)
+
+
+def generate_random_login_path() -> str:
+    seg1 = secrets.token_hex(4)
+    seg2 = secrets.token_urlsafe(6).replace("_", "x").replace("-", "z")[:8]
+    return f"/p-{seg1}/{seg2}"
+
+
+def pick_random_free_port(low: int = 10000, high: int = 59999) -> int:
+    for _ in range(40):
+        candidate = secrets.randbelow(high - low + 1) + low
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                s.bind(("0.0.0.0", candidate))
+                return candidate
+        except OSError:
+            continue
+    return 18080
+
+
+class LoginPathUpdateRequest(BaseModel):
+    admin_login_path: str = ""
+
+
+@router.get("/api/v1/admin/login-path", tags=["Admin — Auth & Security"])
+async def get_admin_login_path_setting(user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
+    cur = await get_admin_login_path()
+    port = int(os.getenv("PORT", "8000") or 8000)
+    return {
+        "admin_login_path": cur,
+        "display_path": cur if cur else "/login",
+        "is_custom": bool(cur),
+        "port": port,
+        "suggested_random_path": generate_random_login_path(),
+    }
+
+
+@router.put("/api/v1/admin/login-path", tags=["Admin — Auth & Security"])
+async def update_admin_login_path_setting(payload: LoginPathUpdateRequest, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
+    normalized = normalize_login_path(payload.admin_login_path)
+    async with async_session() as db:
+        row = (await db.execute(select(Setting).where(Setting.key == "admin_login_path"))).scalar_one_or_none()
+        if row:
+            row.value = normalized
+        else:
+            db.add(Setting(key="admin_login_path", value=normalized))
+        await db.commit()
+    invalidate_admin_login_path()
+    return {
+        "ok": True,
+        "admin_login_path": normalized,
+        "display_path": normalized if normalized else "/login",
+        "is_custom": bool(normalized),
+        "message": (
+            f"Secure login path updated to {normalized}! Default / and /login are now hidden (404)."
+            if normalized
+            else "Login path reset to default (/ and /login)."
+        ),
+    }
+
+
+@router.post("/api/v1/admin/login-path/random", tags=["Admin — Auth & Security"])
+async def generate_admin_login_path_api(user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
+    return {"random_path": generate_random_login_path()}
+
+
+@router.post("/api/v1/admin/port/random", tags=["Admin — Auth & Security"])
+async def generate_random_host_port(user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
+    p = pick_random_free_port()
+    return {"port": p, "command": f"sudo bash host.sh --auto --port={p}"}
+
+
 @router.api_route("/", methods=["GET", "HEAD"], response_class=FileResponse, include_in_schema=False)
 async def admin_dashboard_ui():
+    custom_path = await get_admin_login_path()
+    if custom_path:
+        raise HTTPException(status_code=404, detail="Not Found")
+    return FileResponse(
+        "static/index.html",
+        headers={"Cache-Control": "no-cache, must-revalidate"},
+    )
+
+
+@router.api_route("/login", methods=["GET", "HEAD"], response_class=FileResponse, include_in_schema=False)
+async def admin_login_default():
+    custom_path = await get_admin_login_path()
+    if custom_path:
+        raise HTTPException(status_code=404, detail="Not Found")
     return FileResponse(
         "static/index.html",
         headers={"Cache-Control": "no-cache, must-revalidate"},
@@ -1060,6 +1221,12 @@ async def update_settings(payload: SettingsUpdateRequest, user: dict = Depends(g
             "telegram_notify_success": "true" if payload.telegram_notify_success else "false",
             "telegram_notify_create": "true" if payload.telegram_notify_create else "false",
         }
+        if payload.custom_domain is not None:
+            settings_dict["custom_domain"] = _clean_domain(payload.custom_domain)
+        if payload.server_ip is not None:
+            settings_dict["server_ip"] = payload.server_ip.strip()
+        if payload.domain_ssl is not None:
+            settings_dict["domain_ssl"] = "true" if payload.domain_ssl else "false"
         existing_rows = (await db.execute(select(Setting).where(Setting.key.in_(settings_dict.keys())))).scalars().all()
         existing_map = {s.key: s for s in existing_rows}
 
@@ -1071,6 +1238,532 @@ async def update_settings(payload: SettingsUpdateRequest, user: dict = Depends(g
 
         await db.commit()
     return {"message": "Settings updated successfully"}
+
+
+# ------------------------------------------------------------------------------
+# Custom Domain, DNS Records Guide & Live Verification Endpoints
+# ------------------------------------------------------------------------------
+def _clean_domain(raw: str) -> str:
+    d = (raw or "").strip().lower()
+    d = re.sub(r"^https?://", "", d)
+    d = d.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    d = d.split(":", 1)[0].strip(".")
+    return d
+
+
+def _is_valid_domain(domain: str) -> bool:
+    if not domain or len(domain) > 253:
+        return False
+    return bool(re.fullmatch(r"(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", domain))
+
+
+def _split_domain_host(domain: str) -> tuple:
+    parts = domain.split(".")
+    if len(parts) <= 2:
+        return "@", domain
+    return ".".join(parts[:-2]), ".".join(parts[-2:])
+
+
+def _build_nginx_config(domain: str, port: int = 8000, policy: Optional[dict] = None) -> str:
+    d = domain or "api.yourdomain.com"
+    p = policy or {}
+    lines = [
+        "server {",
+        "    listen 80;",
+        f"    server_name {d};",
+        "",
+        "    client_max_body_size 50M;",
+    ]
+    if p.get("sec_hide_server", True):
+        lines.append("    server_tokens off;")
+    if p.get("sec_block_methods", True):
+        allowed = p.get("sec_allowed_methods") or ["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"]
+        regex = "|".join(allowed)
+        lines.extend([
+            "",
+            f"    if ($request_method !~ ^({regex})$) {{",
+            "        return 405;",
+            "    }",
+        ])
+    if p.get("sec_headers_enabled", True):
+        lines.extend([
+            "",
+            '    add_header X-Content-Type-Options "nosniff" always;',
+            '    add_header Referrer-Policy "strict-origin-when-cross-origin" always;',
+            '    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;',
+            '    add_header X-XSS-Protection "1; mode=block" always;',
+        ])
+    if p.get("sec_hsts_enabled", False):
+        lines.append('    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;')
+    if p.get("sec_block_sensitive", True):
+        lines.extend([
+            "",
+            "    # Block .env, .git, database files, scripts, backups",
+            r"    location ~ /\.(env|git|htaccess|htpasswd) { deny all; return 404; }",
+            r"    location ~* \.(db|sqlite|sqlite3|db-wal|db-shm|sql|bak|py|sh|ini|log)$ { deny all; return 404; }",
+        ])
+    lines.extend([
+        "",
+        "    location / {",
+        f"        proxy_pass http://127.0.0.1:{port};",
+        "        proxy_http_version 1.1;",
+        '        proxy_set_header Upgrade $http_upgrade;',
+        '        proxy_set_header Connection "upgrade";',
+        "        proxy_set_header Host $host;",
+        "        proxy_cache_bypass $http_upgrade;",
+        "        proxy_set_header X-Real-IP $remote_addr;",
+        "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",
+        "        proxy_set_header X-Forwarded-Proto $scheme;",
+        "        proxy_read_timeout 180s;",
+        "    }",
+        "}",
+    ])
+    return "\n".join(lines)
+
+
+_public_ip_cache: Optional[tuple] = None
+
+
+async def _detect_public_ip() -> str:
+    global _public_ip_cache
+    now = time.monotonic()
+    if _public_ip_cache is not None and (now - _public_ip_cache[1]) < 300:
+        return _public_ip_cache[0]
+
+    for url in ("https://api.ipify.org", "https://ifconfig.me/ip", "https://icanhazip.com"):
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                r = await client.get(url)
+                ip = r.text.strip()
+                if r.status_code == 200 and re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", ip):
+                    _public_ip_cache = (ip, now)
+                    return ip
+        except Exception:
+            continue
+
+    # Offline fallback: local interface IP
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return ""
+
+
+def _resolve_domain_ips(domain: str) -> tuple:
+    ipv4, ipv6 = set(), set()
+    try:
+        infos = socket.getaddrinfo(domain, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
+        for family, _, _, _, sockaddr in infos:
+            if family == socket.AF_INET:
+                ipv4.add(sockaddr[0])
+            elif family == socket.AF_INET6:
+                ipv6.add(sockaddr[0])
+    except Exception:
+        pass
+    return sorted(ipv4), sorted(ipv6)
+
+
+def _build_dns_records(domain: str, server_ip: str) -> list:
+    target = server_ip or "YOUR_VPS_IP"
+    if not domain or not _is_valid_domain(domain):
+        return [
+            {"type": "A", "name": "api", "value": target, "ttl": "Auto / 300", "note": "Subdomain pointing to your VPS (recommended)"},
+            {"type": "A", "name": "@", "value": target, "ttl": "Auto / 300", "note": "Or use root domain (yourdomain.com)"},
+        ]
+    host, _root = _split_domain_host(domain)
+    records = [
+        {
+            "type": "A",
+            "name": host,
+            "value": target,
+            "ttl": "Auto / 300",
+            "note": "Primary record — points " + domain + " to your server",
+        }
+    ]
+    if host == "@":
+        records.append({
+            "type": "CNAME",
+            "name": "www",
+            "value": domain,
+            "ttl": "Auto / 300",
+            "note": "Optional — redirects www." + domain + " to " + domain,
+        })
+    return records
+
+
+@router.get("/api/v1/admin/domain/info", tags=["Admin — Settings & Integrations"])
+async def get_domain_info(
+    domain: Optional[str] = Query(default=None),
+    user: dict = Depends(get_current_admin_user),
+):
+    _require_full_access(user)
+    async with async_session() as db:
+        rows = (await db.execute(select(Setting).where(Setting.key.in_(["custom_domain", "server_ip", "domain_ssl"])))).scalars().all()
+        smap = {r.key: r.value for r in rows}
+
+    configured_domain = _clean_domain(domain if domain is not None else smap.get("custom_domain", ""))
+    saved_ip = (smap.get("server_ip") or "").strip()
+    detected_ip = await _detect_public_ip()
+    effective_ip = saved_ip or detected_ip
+    runtime = await _detect_runtime()
+    port = int(os.getenv("PORT", "8000") or 8000)
+    target_domain = configured_domain or "api.yourdomain.com"
+    is_linux_root = sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() == 0
+    can_install_ssl = bool(is_linux_root and runtime != "docker")
+    ssl_installed = bool(configured_domain and os.path.exists(f"/etc/letsencrypt/live/{configured_domain}/fullchain.pem"))
+    policy = await get_security_policy()
+
+    return {
+        "custom_domain": smap.get("custom_domain", ""),
+        "server_ip": saved_ip,
+        "detected_ip": detected_ip,
+        "effective_ip": effective_ip,
+        "domain_ssl": smap.get("domain_ssl", "true").lower() == "true",
+        "runtime": runtime,
+        "port": port,
+        "can_install_ssl": can_install_ssl,
+        "ssl_installed": ssl_installed,
+        "security_policy": policy,
+        "dns_records": _build_dns_records(configured_domain, effective_ip),
+        "nginx_config": _build_nginx_config(target_domain, port, policy),
+        "certbot_command": f"sudo certbot --nginx -d {target_domain}",
+        "cli_command": "sudo khqr 5",
+    }
+
+
+@router.get("/api/v1/admin/security-policy", tags=["Admin — Settings & Integrations"])
+async def get_admin_security_policy(user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
+    return await get_security_policy()
+
+
+@router.put("/api/v1/admin/security-policy", tags=["Admin — Settings & Integrations"])
+async def update_admin_security_policy(payload: SecurityPolicyUpdateRequest, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
+    methods = parse_allowed_methods(",".join(payload.sec_allowed_methods or []))
+    # Always keep GET & POST safe for Admin UI logins unless user explicitly disables others
+    if "GET" not in methods:
+        methods.insert(0, "GET")
+    if "POST" not in methods:
+        methods.append("POST")
+    updates = {
+        "sec_headers_enabled": "true" if payload.sec_headers_enabled else "false",
+        "sec_hsts_enabled": "true" if payload.sec_hsts_enabled else "false",
+        "sec_hide_server": "true" if payload.sec_hide_server else "false",
+        "sec_block_methods": "true" if payload.sec_block_methods else "false",
+        "sec_block_sensitive": "true" if payload.sec_block_sensitive else "false",
+        "sec_allowed_methods": ",".join(methods),
+    }
+    async with async_session() as db:
+        existing_rows = (await db.execute(select(Setting).where(Setting.key.in_(updates.keys())))).scalars().all()
+        existing_map = {s.key: s for s in existing_rows}
+        for k, v in updates.items():
+            if k in existing_map:
+                existing_map[k].value = v
+            else:
+                db.add(Setting(key=k, value=v))
+        await db.commit()
+    invalidate_security_policy()
+    policy = await get_security_policy()
+    async with async_session() as db:
+        dom_row = (await db.execute(select(Setting).where(Setting.key == "custom_domain"))).scalar_one_or_none()
+        domain = _clean_domain(dom_row.value if dom_row else "") or "api.yourdomain.com"
+    port = int(os.getenv("PORT", "8000") or 8000)
+    return {
+        "ok": True,
+        "security_policy": policy,
+        "nginx_config": _build_nginx_config(domain, port, policy),
+        "message": "Security headers & HTTP method rules updated!",
+    }
+
+
+@router.put("/api/v1/admin/domain", tags=["Admin — Settings & Integrations"])
+async def save_domain_settings(payload: DomainSaveRequest, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
+    cleaned = _clean_domain(payload.custom_domain)
+    if cleaned and not _is_valid_domain(cleaned):
+        raise HTTPException(status_code=400, detail="Invalid domain format. Example: pay.yourdomain.com")
+    ip_clean = (payload.server_ip or "").strip()
+    if ip_clean and not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", ip_clean):
+        raise HTTPException(status_code=400, detail="Invalid IPv4 address format.")
+
+    async with async_session() as db:
+        updates = {
+            "custom_domain": cleaned,
+            "server_ip": ip_clean,
+            "domain_ssl": "true" if payload.domain_ssl else "false",
+        }
+        if cleaned and payload.add_to_cors:
+            cors_row = (await db.execute(select(Setting).where(Setting.key == "cors_origins"))).scalar_one_or_none()
+            cur_cors = (cors_row.value if cors_row else "*").strip()
+            if cur_cors != "*":
+                origins = [o.strip() for o in cur_cors.splitlines() if o.strip()]
+                scheme = "https" if payload.domain_ssl else "http"
+                new_origin = f"{scheme}://{cleaned}"
+                if new_origin not in origins:
+                    origins.append(new_origin)
+                    updates["cors_origins"] = "\n".join(origins)
+
+        existing_rows = (await db.execute(select(Setting).where(Setting.key.in_(updates.keys())))).scalars().all()
+        existing_map = {s.key: s for s in existing_rows}
+        for key, value in updates.items():
+            if key in existing_map:
+                existing_map[key].value = value
+            else:
+                db.add(Setting(key=key, value=value))
+        await db.commit()
+
+    return {
+        "ok": True,
+        "custom_domain": cleaned,
+        "server_ip": ip_clean,
+        "domain_ssl": bool(payload.domain_ssl),
+        "message": f"Domain '{cleaned}' saved!" if cleaned else "Custom domain cleared.",
+    }
+
+
+@router.post("/api/v1/admin/domain/check-dns", tags=["Admin — Settings & Integrations"])
+async def check_domain_dns(payload: DomainCheckRequest, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
+    domain = _clean_domain(payload.domain)
+    if not _is_valid_domain(domain):
+        raise HTTPException(status_code=400, detail="Enter a valid domain name (e.g. api.yourdomain.com).")
+
+    expected_ip = (payload.server_ip or "").strip() or await _detect_public_ip()
+    ipv4_list, ipv6_list = await asyncio.to_thread(_resolve_domain_ips, domain)
+    all_ips = ipv4_list + ipv6_list
+
+    if not all_ips:
+        status_key = "not_found"
+        matched = False
+        msg = "No DNS records found yet. Add the A record below and wait 1–10 minutes for propagation."
+    elif expected_ip and expected_ip in ipv4_list:
+        status_key = "connected"
+        matched = True
+        msg = f"DNS connected! {domain} points directly to {expected_ip}."
+    elif expected_ip:
+        status_key = "mismatch"
+        matched = False
+        msg = f"Domain resolves to {', '.join(all_ips)}, expected {expected_ip}. If using Cloudflare proxy (orange cloud), that IP is normal — otherwise update your A record."
+    else:
+        status_key = "resolved"
+        matched = True
+        msg = f"Domain resolves to {', '.join(all_ips)}."
+
+    reachable_https = False
+    http_status = 0
+    if all_ips:
+        try:
+            async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as client:
+                r = await client.get(f"https://{domain}/status")
+                http_status = r.status_code
+                reachable_https = 200 <= r.status_code < 400
+        except Exception:
+            pass
+
+    return {
+        "domain": domain,
+        "expected_ip": expected_ip,
+        "resolved_ipv4": ipv4_list,
+        "resolved_ipv6": ipv6_list,
+        "matched": matched,
+        "status": status_key,
+        "reachable_https": reachable_https,
+        "http_status": http_status,
+        "message": msg,
+        "dns_records": _build_dns_records(domain, expected_ip),
+    }
+
+
+@router.post("/api/v1/admin/domain/install-ssl", tags=["Admin — Settings & Integrations"])
+async def install_domain_ssl(payload: DomainInstallSslRequest, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
+    domain = _clean_domain(payload.domain)
+    if not _is_valid_domain(domain):
+        raise HTTPException(status_code=400, detail="Enter a valid domain name (e.g. api.yourdomain.com).")
+
+    email = (payload.email or "").strip()
+    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise HTTPException(status_code=400, detail="Invalid email address for Let's Encrypt.")
+
+    if _ssl_lock.locked():
+        raise HTTPException(status_code=409, detail="SSL installation is already in progress.")
+
+    async with _ssl_lock:
+        runtime = await _detect_runtime()
+        port = int(payload.port or os.getenv("PORT", "8000") or 8000)
+        is_linux_root = sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() == 0
+        logs = []
+
+        if runtime == "docker" or not is_linux_root:
+            reason = (
+                "Running inside Docker container — run 'sudo khqr 5' on the VPS host to install Nginx & SSL."
+                if runtime == "docker"
+                else "Automatic Nginx/Certbot SSL install requires a Linux VPS running as root (sudo)."
+            )
+            cert_cmd = f"sudo certbot --nginx -d {domain}" + (f" --email {email}" if email else "")
+            return {
+                "ok": False,
+                "requires_host_cmd": True,
+                "domain": domain,
+                "runtime": runtime,
+                "command": "sudo khqr 5",
+                "certbot_command": cert_cmd,
+                "logs": [
+                    reason,
+                    f"Target domain: {domain} -> http://127.0.0.1:{port}",
+                    "Recommended host command: sudo khqr 5",
+                    f"Manual Certbot command: {cert_cmd}",
+                ],
+                "message": reason,
+            }
+
+        # 1. Install Nginx & Certbot if missing
+        rc_ng, _, _ = await _run_cmd("which", "nginx", timeout=4.0)
+        rc_cb, _, _ = await _run_cmd("which", "certbot", timeout=4.0)
+        if rc_ng != 0 or rc_cb != 0:
+            logs.append("Installing Nginx and Certbot...")
+            rc_apt, _, _ = await _run_cmd("which", "apt-get", timeout=4.0)
+            rc_dnf, _, _ = await _run_cmd("which", "dnf", timeout=4.0)
+            if rc_apt == 0:
+                await _run_cmd("apt-get", "update", "-y", "-q", timeout=60.0)
+                rc_i, out_i, err_i = await _run_cmd(
+                    "apt-get", "install", "-y", "-q", "nginx", "certbot", "python3-certbot-nginx", timeout=180.0
+                )
+            elif rc_dnf == 0:
+                rc_i, out_i, err_i = await _run_cmd(
+                    "dnf", "install", "-y", "-q", "nginx", "certbot", "python3-certbot-nginx", timeout=180.0
+                )
+            else:
+                return {
+                    "ok": False,
+                    "domain": domain,
+                    "logs": logs + ["No supported package manager (apt-get/dnf) found."],
+                    "message": "Please install nginx & certbot manually or run 'sudo khqr 5'.",
+                }
+            if rc_i != 0:
+                return {
+                    "ok": False,
+                    "domain": domain,
+                    "logs": logs + [err_i or out_i or "Package installation failed."],
+                    "message": "Failed to install Nginx/Certbot.",
+                }
+            logs.append("Nginx and Certbot installed.")
+        else:
+            logs.append("Nginx and Certbot already installed.")
+
+        # 2. Write hardened Nginx reverse-proxy configuration
+        policy = await get_security_policy()
+        nginx_conf = _build_nginx_config(domain, port, policy)
+        try:
+            if os.path.isdir("/etc/nginx/sites-available") and os.path.isdir("/etc/nginx/sites-enabled"):
+                conf_path = "/etc/nginx/sites-available/aba-payway.conf"
+                link_path = "/etc/nginx/sites-enabled/aba-payway.conf"
+                with open(conf_path, "w", encoding="utf-8") as f:
+                    f.write(nginx_conf + "\n")
+                if os.path.islink(link_path) or os.path.exists(link_path):
+                    os.unlink(link_path)
+                os.symlink(conf_path, link_path)
+            else:
+                conf_path = "/etc/nginx/conf.d/aba-payway.conf"
+                os.makedirs("/etc/nginx/conf.d", exist_ok=True)
+                with open(conf_path, "w", encoding="utf-8") as f:
+                    f.write(nginx_conf + "\n")
+            logs.append(f"Wrote Nginx config to {conf_path}.")
+        except Exception as e:
+            return {
+                "ok": False,
+                "domain": domain,
+                "logs": logs + [f"Failed to write Nginx config: {e}"],
+                "message": "Failed to write Nginx configuration.",
+            }
+
+        # 3. Validate & reload Nginx
+        rc_t, out_t, err_t = await _run_cmd("nginx", "-t", timeout=10.0)
+        if rc_t != 0:
+            return {
+                "ok": False,
+                "domain": domain,
+                "logs": logs + [f"nginx -t failed: {err_t or out_t}"],
+                "message": "Nginx config validation failed.",
+            }
+        await _run_cmd("systemctl", "enable", "nginx", timeout=10.0)
+        rc_r, _, err_r = await _run_cmd("systemctl", "reload", "nginx", timeout=10.0)
+        if rc_r != 0:
+            await _run_cmd("systemctl", "start", "nginx", timeout=10.0)
+        logs.append("Nginx validated and reloaded.")
+
+        # 4. Run Certbot for Let's Encrypt SSL (skip if Nginx-only requested)
+        if not payload.install_ssl:
+            async with async_session() as db:
+                row = (await db.execute(select(Setting).where(Setting.key == "custom_domain"))).scalar_one_or_none()
+                if row:
+                    row.value = domain
+                else:
+                    db.add(Setting(key="custom_domain", value=domain))
+                await db.commit()
+            logs.append(f"Nginx installed & hardened for http://{domain}/ (SSL skipped).")
+            return {
+                "ok": True,
+                "ssl_installed": False,
+                "domain": domain,
+                "url": f"http://{domain}/",
+                "logs": logs,
+                "message": f"Nginx installed & configured for http://{domain}/!",
+            }
+
+        cert_args = ["certbot", "--nginx", "-d", domain, "--non-interactive", "--agree-tos", "--redirect"]
+        if email:
+            cert_args.extend(["--email", email])
+        else:
+            cert_args.append("--register-unsafely-without-email")
+
+        logs.append(f"Requesting Let's Encrypt SSL certificate for {domain}...")
+        rc_ssl, out_ssl, err_ssl = await _run_cmd(*cert_args, timeout=120.0)
+        if out_ssl:
+            logs.extend(out_ssl.splitlines()[-15:])
+        if rc_ssl != 0:
+            if err_ssl:
+                logs.extend(err_ssl.splitlines()[-10:])
+            return {
+                "ok": False,
+                "domain": domain,
+                "logs": logs,
+                "message": "Certbot failed — confirm your DNS A record points to this VPS and ports 80/443 are open.",
+            }
+
+        # 5. Persist domain & SSL state in DB
+        async with async_session() as db:
+            updates = {"custom_domain": domain, "domain_ssl": "true"}
+            cors_row = (await db.execute(select(Setting).where(Setting.key == "cors_origins"))).scalar_one_or_none()
+            cur_cors = (cors_row.value if cors_row else "*").strip()
+            if cur_cors != "*":
+                origins = [o.strip() for o in cur_cors.splitlines() if o.strip()]
+                new_origin = f"https://{domain}"
+                if new_origin not in origins:
+                    origins.append(new_origin)
+                    updates["cors_origins"] = "\n".join(origins)
+            existing_rows = (await db.execute(select(Setting).where(Setting.key.in_(updates.keys())))).scalars().all()
+            existing_map = {s.key: s for s in existing_rows}
+            for k, v in updates.items():
+                if k in existing_map:
+                    existing_map[k].value = v
+                else:
+                    db.add(Setting(key=k, value=v))
+            await db.commit()
+
+        logs.append(f"SSL active! Your site is live at https://{domain}/")
+        return {
+            "ok": True,
+            "ssl_installed": True,
+            "domain": domain,
+            "url": f"https://{domain}/",
+            "logs": logs,
+            "message": f"SSL installed successfully for https://{domain}/!",
+        }
 
 
 @router.post("/api/v1/admin/telegram/get-chats", tags=["Admin — Settings & Integrations"])
@@ -1654,3 +2347,18 @@ async def apply_app_update(user: dict = Depends(get_current_admin_user)):
             "logs": logs,
             "message": "Update applied successfully!" if old_commit != new_commit else "Already on the latest version.",
         }
+
+
+# Catch-all for custom secret admin login path (MUST stay at the very bottom of router/admin.py)
+@router.api_route("/{full_path:path}", methods=["GET", "HEAD"], response_class=FileResponse, include_in_schema=False)
+async def serve_custom_admin_login_path(full_path: str):
+    custom_path = await get_admin_login_path()
+    if not custom_path:
+        raise HTTPException(status_code=404, detail="Not Found")
+    req_path = "/" + full_path.strip("/")
+    if req_path != custom_path:
+        raise HTTPException(status_code=404, detail="Not Found")
+    return FileResponse(
+        "static/index.html",
+        headers={"Cache-Control": "no-cache, must-revalidate"},
+    )

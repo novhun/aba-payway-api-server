@@ -1256,8 +1256,32 @@
       settings: {
         cors_origins: '*', telegram_bot_token: '', telegram_chat_id: '',
         telegram_enabled: false, telegram_notify_success: true, telegram_notify_create: false,
+        custom_domain: '', server_ip: '', domain_ssl: true,
         db_size_bytes: 0,
       },
+      domainInfo: null,
+      domainCheck: null,
+      domainChecking: false,
+      domainSaving: false,
+      domainDraft: '',
+      domainIpDraft: '',
+      domainSslDraft: true,
+      sslEmailDraft: '',
+      sslInstalling: false,
+      sslResult: null,
+      secPolicy: {
+        sec_headers_enabled: true,
+        sec_hsts_enabled: false,
+        sec_hide_server: true,
+        sec_block_methods: true,
+        sec_block_sensitive: true,
+        sec_allowed_methods: ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
+      },
+      secPolicySaving: false,
+      loginPathInfo: null,
+      loginPathDraft: '',
+      loginPathSaving: false,
+      randomPortResult: null,
       ledger: { orders: [], available_merchants: [], summary: { total: 0, success: 0, pending: 0, failed: 0, expired: 0, revenue_usd: 0, revenue_khr: 0 } },
       ledgerFilters: { search: '', status: 'ALL', merchant_name: 'ALL', start_date: '', end_date: '' },
       ledgerPage: 1,
@@ -2773,16 +2797,127 @@
         </div>`;
     }
 
+    function cleanDomainInput(raw) {
+      return String(raw || '').trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0].split('?')[0].split(':')[0].replace(/\.+$/, '');
+    }
+
+    function cleanPathDisplay(raw) {
+      const p = String(raw || '').trim().split('?')[0].replace(/^\/+|\/+$/g, '');
+      if (!p || p.toLowerCase() === 'login') return '';
+      return '/' + p;
+    }
+
+    function buildClientDnsRecords(domain, ip) {
+      const target = ip || 'YOUR_VPS_IP';
+      const d = cleanDomainInput(domain);
+      if (!d || !/^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(d)) {
+        return [
+          { type: 'A', name: 'api', value: target, ttl: 'Auto / 300', note: tr('dns_note_sub', 'Subdomain pointing to your VPS (recommended)') },
+          { type: 'A', name: '@', value: target, ttl: 'Auto / 300', note: tr('dns_note_root', 'Or root domain (yourdomain.com)') },
+        ];
+      }
+      const parts = d.split('.');
+      const host = parts.length <= 2 ? '@' : parts.slice(0, -2).join('.');
+      const rows = [
+        { type: 'A', name: host, value: target, ttl: 'Auto / 300', note: `${tr('dns_note_points', 'Points')} ${d} → ${target}` },
+      ];
+      if (host === '@') {
+        rows.push({ type: 'CNAME', name: 'www', value: d, ttl: 'Auto / 300', note: `${tr('dns_note_www', 'Optional — connects www.')}${d}` });
+      }
+      return rows;
+    }
+
+    function buildClientNginxConfig(domain, port = 8000, policy = null) {
+      const d = cleanDomainInput(domain) || 'api.yourdomain.com';
+      const p = policy || state.secPolicy || {};
+      const lines = [
+        'server {',
+        '    listen 80;',
+        `    server_name ${d};`,
+        '',
+        '    client_max_body_size 50M;',
+      ];
+      if (p.sec_hide_server !== false) lines.push('    server_tokens off;');
+      if (p.sec_block_methods !== false) {
+        const methods = (Array.isArray(p.sec_allowed_methods) && p.sec_allowed_methods.length) ? p.sec_allowed_methods : ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'];
+        lines.push('', `    if ($request_method !~ ^(${methods.join('|')})$) {`, '        return 405;', '    }');
+      }
+      if (p.sec_headers_enabled !== false) {
+        lines.push(
+          '',
+          '    add_header X-Content-Type-Options "nosniff" always;',
+          '    add_header Referrer-Policy "strict-origin-when-cross-origin" always;',
+          '    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;',
+          '    add_header X-XSS-Protection "1; mode=block" always;'
+        );
+      }
+      if (p.sec_hsts_enabled) {
+        lines.push('    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;');
+      }
+      if (p.sec_block_sensitive !== false) {
+        lines.push(
+          '',
+          '    # Block .env, .git, database files, scripts, backups',
+          '    location ~ /\\.(env|git|htaccess|htpasswd) { deny all; return 404; }',
+          '    location ~* \\.(db|sqlite|sqlite3|db-wal|db-shm|sql|bak|py|sh|ini|log)$ { deny all; return 404; }'
+        );
+      }
+      lines.push(
+        '',
+        '    location / {',
+        `        proxy_pass http://127.0.0.1:${port};`,
+        '        proxy_http_version 1.1;',
+        '        proxy_set_header Upgrade $http_upgrade;',
+        '        proxy_set_header Connection "upgrade";',
+        '        proxy_set_header Host $host;',
+        '        proxy_cache_bypass $http_upgrade;',
+        '        proxy_set_header X-Real-IP $remote_addr;',
+        '        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;',
+        '        proxy_set_header X-Forwarded-Proto $scheme;',
+        '        proxy_read_timeout 180s;',
+        '    }',
+        '}'
+      );
+      return lines.join('\n');
+    }
+
+    async function fetchDomainInfo() {
+      if (isRestrictedUser()) return;
+      try {
+        const q = state.domainDraft ? `?domain=${encodeURIComponent(state.domainDraft)}` : '';
+        const info = await api(`/api/v1/admin/domain/info${q}`);
+        state.domainInfo = info;
+        if (info.security_policy) state.secPolicy = info.security_policy;
+        try {
+          const lp = await api('/api/v1/admin/login-path');
+          state.loginPathInfo = lp;
+          if (!state.loginPathDraft) state.loginPathDraft = lp.admin_login_path || '';
+        } catch (_) {}
+        if (!state.domainDraft) state.domainDraft = info.custom_domain || '';
+        if (!state.domainIpDraft) state.domainIpDraft = info.server_ip || info.detected_ip || '';
+        state.domainSslDraft = info.domain_ssl !== false;
+        if (state.view === 'settings' && state.settingsTab === 'domain') render();
+      } catch (e) { if (e.message !== 'Unauthorized') toast(e.message, 'error'); }
+    }
+
     // Settings Page
     function buildSettingsPage() {
       const s = state.settings;
       const tab = state.settingsTab;
+      const dVal = state.domainDraft || s.custom_domain || '';
+      const dClean = cleanDomainInput(dVal) || 'api.yourdomain.com';
+      const dIp = state.domainIpDraft || s.server_ip || state.domainInfo?.effective_ip || state.domainInfo?.detected_ip || '';
+      const dPort = state.domainInfo?.port || 8000;
+      const dnsRows = buildClientDnsRecords(dVal, dIp);
+      const nginxConf = buildClientNginxConfig(dVal, dPort);
+      const dc = state.domainCheck;
       return `
         <div class="card mb-16">
           <div class="tabs-bar">
             <button class="tab-btn ${tab === 'telegram' ? 'active' : ''}" data-action="settings-tab" data-val="telegram">${ic('send', 'ic-sm')}${esc(tr('tab_telegram', 'Telegram Bot'))}</button>
             <button class="tab-btn ${tab === 'apikeys' ? 'active' : ''}" data-action="settings-tab" data-val="apikeys">${ic('key', 'ic-sm')}${esc(tr('tab_apikeys', 'API Keys'))} <span class="badge b-neutral">${state.api_keys.length}</span></button>
-            <button class="tab-btn ${tab === 'cors' ? 'active' : ''}" data-action="settings-tab" data-val="cors">${ic('globe', 'ic-sm')}${esc(tr('tab_cors_system', 'CORS & System'))}</button>
+            <button class="tab-btn ${tab === 'domain' ? 'active' : ''}" data-action="settings-tab" data-val="domain">${ic('globe', 'ic-sm')}${esc(tr('tab_domain', 'Domain & DNS'))}</button>
+            <button class="tab-btn ${tab === 'cors' ? 'active' : ''}" data-action="settings-tab" data-val="cors">${ic('settings', 'ic-sm')}${esc(tr('tab_cors_system', 'CORS & System'))}</button>
             <button class="tab-btn ${tab === 'security' ? 'active' : ''}" data-action="settings-tab" data-val="security">${ic('shield', 'ic-sm')}${esc(tr('banned_ips', 'Banned IPs'))} <span class="badge b-danger">${state.banned_ips.length}</span></button>
           </div>
           <div class="card-pad">
@@ -2884,6 +3019,249 @@
                     }).join('') : `<tr><td colspan="5"><div class="empty-state">${esc(tr('no_apikeys', 'No API keys created yet.'))}</div></td></tr>`}
                   </tbody>
                 </table>
+              </div>
+            ` : tab === 'domain' ? `
+              <div class="row-between mb-16" style="flex-wrap:wrap;gap:12px">
+                <div>
+                  <h3 class="card-title">${ic('globe', 'ic-sm')}${esc(tr('domain_dns_title', 'Custom Domain & DNS Setup'))}</h3>
+                  <div class="hint">${esc(tr('domain_dns_sub', 'Connect your own domain (HTTPS/SSL) and follow the exact DNS records below.'))}</div>
+                </div>
+                <div class="row" style="gap:6px">
+                  ${state.domainInfo?.ssl_installed ? `<span class="badge b-success">${ic('lock', 'ic-sm')}${esc(tr('ssl_active_badge', 'SSL Active'))}</span>` : `<span class="badge b-neutral">${esc(tr('ssl_pending_badge', 'SSL Pending'))}</span>`}
+                  ${state.domainInfo?.detected_ip ? `<span class="badge b-info mono">${esc(tr('server_ip_label', 'Server IP'))}: ${esc(state.domainInfo.detected_ip)}</span>` : ''}
+                </div>
+              </div>
+
+              <div class="grid grid-3 mb-16">
+                <div class="field" style="margin:0">
+                  <label class="label">${esc(tr('domain_name_label', 'Domain Name'))}</label>
+                  <input class="input mono" id="domain-input" value="${esc(dVal)}" placeholder="api.yourdomain.com">
+                </div>
+                <div class="field" style="margin:0">
+                  <label class="label">
+                    <span>${esc(tr('server_ip_label', 'Server Public IPv4'))}</span>
+                    <button type="button" class="btn btn-sm btn-ghost" data-action="detect-server-ip">${ic('refresh', 'ic-sm')}${esc(tr('auto_detect_btn', 'Auto-Detect'))}</button>
+                  </label>
+                  <input class="input mono" id="domain-ip-input" value="${esc(dIp)}" placeholder="203.0.113.10">
+                </div>
+                <div class="field" style="margin:0">
+                  <label class="label">${esc(tr('ssl_email_label', 'SSL Email (Optional)'))}</label>
+                  <input class="input" id="ssl-email-input" type="email" value="${esc(state.sslEmailDraft)}" placeholder="you@domain.com">
+                </div>
+              </div>
+
+              <div class="row-between mb-16" style="flex-wrap:wrap;gap:10px">
+                <label class="switch">
+                  <input type="checkbox" id="domain-ssl-toggle" ${state.domainSslDraft ? 'checked' : ''}>
+                  <span class="switch-track"></span>
+                  <span>${esc(tr('domain_ssl_label', 'HTTPS / SSL Enabled (recommended)'))}</span>
+                </label>
+                <div class="row" style="gap:8px;flex-wrap:wrap">
+                  <button type="button" class="btn" data-action="check-domain-dns" ${state.domainChecking || state.sslInstalling ? 'disabled' : ''}>
+                    ${state.domainChecking ? ic('refresh', 'ic-sm spin') : ic('search', 'ic-sm')}
+                    ${esc(state.domainChecking ? tr('checking_dns_btn', 'Checking DNS...') : tr('verify_dns_btn', 'Verify DNS'))}
+                  </button>
+                  <button type="button" class="btn btn-primary" data-action="save-domain" ${state.domainSaving || state.sslInstalling ? 'disabled' : ''}>
+                    ${ic('check', 'ic-sm')}${esc(tr('save_domain_btn', 'Save Domain'))}
+                  </button>
+                  <button type="button" class="btn" data-action="install-nginx-only" ${state.sslInstalling ? 'disabled' : ''}>
+                    ${state.sslInstalling ? ic('refresh', 'ic-sm spin') : ic('globe', 'ic-sm')}
+                    ${esc(tr('install_nginx_btn', 'Install Nginx'))}
+                  </button>
+                  <button type="button" class="btn btn-success" data-action="install-ssl" ${state.sslInstalling ? 'disabled' : ''}>
+                    ${state.sslInstalling ? ic('refresh', 'ic-sm spin') : ic('lock', 'ic-sm')}
+                    ${esc(state.sslInstalling ? tr('installing_ssl_btn', 'Installing SSL...') : tr('install_ssl_btn', 'Install SSL (Nginx + Certbot)'))}
+                  </button>
+                </div>
+              </div>
+
+              ${state.sslResult ? `
+                <div class="mb-16">
+                  <div class="alert-box ${state.sslResult.ok ? 'success' : state.sslResult.requires_host_cmd ? 'info' : 'danger'} mb-8">
+                    <div class="row-between" style="flex-wrap:wrap;gap:8px">
+                      <span><b>${state.sslResult.ok ? esc(tr('ssl_installed_title', 'SSL Installed!')) : esc(tr('ssl_install_note_title', 'SSL Setup Status'))}:</b> ${esc(state.sslResult.message)}</span>
+                      ${state.sslResult.command ? `<button type="button" class="btn btn-sm" data-action="copy" data-val="${esc(state.sslResult.command)}">${ic('copy', 'ic-sm')}${esc(state.sslResult.command)}</button>` : ''}
+                      ${state.sslResult.url ? `<a class="btn btn-sm btn-success" href="${esc(state.sslResult.url)}" target="_blank" rel="noopener">${ic('ext', 'ic-sm')}${esc(state.sslResult.url)}</a>` : ''}
+                    </div>
+                  </div>
+                  ${state.sslResult.logs?.length ? `
+                    <div class="code-box">
+                      <div class="code-box-head"><span>${esc(tr('ssl_install_log', 'SSL Install Log'))}</span></div>
+                      <pre>${esc(state.sslResult.logs.join('\n'))}</pre>
+                    </div>` : ''}
+                </div>` : ''}
+
+              ${dc ? `
+                <div class="alert-box ${dc.status === 'connected' || dc.status === 'resolved' ? 'success' : dc.status === 'mismatch' ? '' : 'danger'} mb-16">
+                  <div class="row-between" style="flex-wrap:wrap;gap:8px">
+                    <div>
+                      <b>${dc.status === 'connected' ? esc(tr('dns_status_connected', 'DNS Connected!')) : dc.status === 'mismatch' ? esc(tr('dns_status_mismatch', 'DNS Points to Different IP')) : esc(tr('dns_status_not_found', 'DNS Record Not Found'))}</b>
+                      <div class="hint" style="margin-top:3px">${esc(dc.message)}</div>
+                    </div>
+                    <div class="row" style="gap:6px">
+                      ${dc.reachable_https ? `<span class="badge b-success">HTTPS OK (${dc.http_status})</span>` : `<span class="badge b-neutral">HTTPS Pending</span>`}
+                    </div>
+                  </div>
+                </div>` : ''}
+
+              <div class="card card-pad mb-16" style="background:var(--surface-2)">
+                <div class="row-between mb-12">
+                  <b style="font-size:14px">${esc(tr('dns_records_title', 'DNS Records to Add at Your Provider'))}</b>
+                  <span class="hint">Cloudflare · Namecheap · GoDaddy · DigitalOcean · Hostinger</span>
+                </div>
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>${esc(tr('dns_type_col', 'Type'))}</th>
+                        <th>${esc(tr('dns_host_col', 'Host / Name'))}</th>
+                        <th>${esc(tr('dns_value_col', 'Value / Target'))}</th>
+                        <th>TTL</th>
+                        <th>${esc(tr('description', 'Description'))}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${dnsRows.map(r => `
+                        <tr>
+                          <td><span class="badge b-accent mono">${esc(r.type)}</span></td>
+                          <td>
+                            <span class="code-chip">${esc(r.name)}
+                              <button type="button" class="copy-btn" data-action="copy" data-val="${esc(r.name)}">${ic('copy', 'ic-sm')}</button>
+                            </span>
+                          </td>
+                          <td>
+                            <span class="code-chip">${esc(r.value)}
+                              <button type="button" class="copy-btn" data-action="copy" data-val="${esc(r.value)}">${ic('copy', 'ic-sm')}</button>
+                            </span>
+                          </td>
+                          <td class="hint tabular">${esc(r.ttl)}</td>
+                          <td class="hint">${esc(r.note)}</td>
+                        </tr>`).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="grid grid-3 mb-16">
+                <div class="alert-box">
+                  <div style="font-weight:700;margin-bottom:4px">${esc(tr('dns_step1_title', '1. Add DNS Record'))}</div>
+                  <div class="hint">${esc(tr('dns_step1_desc', 'Open your domain DNS settings (Cloudflare, Namecheap, etc.) and add the A record above. On Cloudflare, use DNS-only (grey cloud) first while issuing SSL.'))}</div>
+                </div>
+                <div class="alert-box">
+                  <div style="font-weight:700;margin-bottom:4px">${esc(tr('dns_step2_title', '2. Verify Propagation'))}</div>
+                  <div class="hint">${esc(tr('dns_step2_desc', 'Wait 1–5 minutes for DNS propagation, then click Verify DNS above to confirm it points to your VPS IP.'))}</div>
+                </div>
+                <div class="alert-box">
+                  <div style="font-weight:700;margin-bottom:4px">${esc(tr('dns_step3_title', '3. Enable Nginx + Free SSL'))}</div>
+                  <div class="hint">${esc(tr('dns_step3_desc', 'On your VPS terminal run:'))} <code class="code-chip">sudo khqr 5</code> ${esc(tr('dns_step3_desc2', "to auto-install Nginx + Let's Encrypt HTTPS."))}</div>
+                </div>
+              </div>
+
+              <div class="card card-pad mb-16" style="background:var(--surface-2)">
+                <div class="row-between mb-12" style="flex-wrap:wrap;gap:8px">
+                  <div>
+                    <b style="font-size:14px">${ic('lock', 'ic-sm')} ${esc(tr('login_path_title', 'Custom Port & Secure Login Path'))}</b>
+                    <div class="hint">${esc(tr('login_path_sub', 'Hide default / and /login with a custom or random secret URL (404 on default paths).'))}</div>
+                  </div>
+                  <span class="badge ${state.loginPathInfo?.is_custom ? 'b-success' : 'b-neutral'} mono">${esc(state.loginPathInfo?.display_path || '/login')}</span>
+                </div>
+                <div class="grid grid-2 mb-12" style="gap:12px">
+                  <div class="field" style="margin:0">
+                    <label class="label">
+                      <span>${esc(tr('login_path_label', 'Admin Login Path'))}</span>
+                      <div class="row" style="gap:4px">
+                        <button type="button" class="btn btn-sm btn-ghost" data-action="gen-login-path">${ic('bolt', 'ic-sm')}${esc(tr('random_path_btn', 'Random'))}</button>
+                        <button type="button" class="btn btn-sm btn-ghost" data-action="default-login-path">${esc(tr('use_default_btn', 'Use /login'))}</button>
+                      </div>
+                    </label>
+                    <input class="input mono" id="login-path-input" value="${esc(state.loginPathDraft)}" placeholder="/login (default) or /sec-9a8f/portal">
+                  </div>
+                  <div class="field" style="margin:0">
+                    <label class="label">
+                      <span>${esc(tr('host_port_label', 'Host Port (Server / VPS)'))}</span>
+                      <button type="button" class="btn btn-sm btn-ghost" data-action="gen-random-port">${ic('bolt', 'ic-sm')}${esc(tr('random_port_btn', 'Random Port'))}</button>
+                    </label>
+                    <div class="row" style="gap:6px">
+                      <span class="code-chip" style="flex:1;justify-content:space-between">
+                        <span>${esc(state.randomPortResult ? String(state.randomPortResult.port) : String(state.domainInfo?.port || 8000))}</span>
+                        <button type="button" class="copy-btn" data-action="copy" data-val="${esc(state.randomPortResult ? state.randomPortResult.command : `sudo bash host.sh --auto --port=${state.domainInfo?.port || 8000}`)}">${ic('copy', 'ic-sm')}</button>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <div class="row-between" style="flex-wrap:wrap;gap:8px">
+                  <div class="hint">
+                    ${esc(tr('active_login_url_label', 'Active URL'))}:
+                    <span class="code-chip">${esc(window.location.origin + (cleanPathDisplay(state.loginPathDraft) || '/login'))}
+                      <button type="button" class="copy-btn" data-action="copy" data-val="${esc(window.location.origin + (cleanPathDisplay(state.loginPathDraft) || '/login'))}">${ic('copy', 'ic-sm')}</button>
+                    </span>
+                    <span style="margin-left:8px">${esc(tr('recover_cli_hint', 'CLI recovery:'))} <code class="code-chip">khqr login-path</code></span>
+                  </div>
+                  <button type="button" class="btn btn-primary btn-sm" data-action="save-login-path" ${state.loginPathSaving ? 'disabled' : ''}>
+                    ${state.loginPathSaving ? ic('refresh', 'ic-sm spin') : ic('check', 'ic-sm')}
+                    ${esc(tr('save_login_path_btn', 'Save Login Path'))}
+                  </button>
+                </div>
+              </div>
+
+              <div class="card card-pad mb-16" style="background:var(--surface-2)">
+                <div class="row-between mb-12" style="flex-wrap:wrap;gap:8px">
+                  <div>
+                    <b style="font-size:14px">${ic('shield', 'ic-sm')} ${esc(tr('sec_policy_title', 'Security Headers & HTTP Method Protection'))}</b>
+                    <div class="hint">${esc(tr('sec_policy_sub', 'Applied live in FastAPI middleware and synced into the generated Nginx config.'))}</div>
+                  </div>
+                  <button type="button" class="btn btn-primary btn-sm" data-action="save-sec-policy" ${state.secPolicySaving ? 'disabled' : ''}>
+                    ${state.secPolicySaving ? ic('refresh', 'ic-sm spin') : ic('check', 'ic-sm')}
+                    ${esc(tr('save_sec_policy_btn', 'Save Protection Rules'))}
+                  </button>
+                </div>
+                <div class="grid grid-2 mb-12" style="gap:10px">
+                  <label class="switch"><input type="checkbox" id="sec-headers-toggle" ${state.secPolicy.sec_headers_enabled ? 'checked' : ''}><span class="switch-track"></span><span>${esc(tr('sec_headers_label', 'Protect Security Headers (nosniff, X-Frame, Referrer, Permissions)'))}</span></label>
+                  <label class="switch"><input type="checkbox" id="sec-hsts-toggle" ${state.secPolicy.sec_hsts_enabled ? 'checked' : ''}><span class="switch-track"></span><span>${esc(tr('sec_hsts_label', 'Enable HSTS (Strict-Transport-Security — HTTPS only)'))}</span></label>
+                  <label class="switch"><input type="checkbox" id="sec-hide-server-toggle" ${state.secPolicy.sec_hide_server ? 'checked' : ''}><span class="switch-track"></span><span>${esc(tr('sec_hide_server_label', 'Hide Server Header (server_tokens off)'))}</span></label>
+                  <label class="switch"><input type="checkbox" id="sec-block-methods-toggle" ${state.secPolicy.sec_block_methods ? 'checked' : ''}><span class="switch-track"></span><span>${esc(tr('sec_block_methods_label', 'Block Dangerous Methods (TRACE, TRACK, CONNECT, WebDAV)'))}</span></label>
+                  <label class="switch"><input type="checkbox" id="sec-block-sensitive-toggle" ${state.secPolicy.sec_block_sensitive !== false ? 'checked' : ''}><span class="switch-track"></span><span>${esc(tr('sec_block_sensitive_label', 'Block .env, .git, .db & SQLi Probes (403)'))}</span></label>
+                </div>
+                <div>
+                  <div class="label" style="margin-bottom:6px">${esc(tr('sec_allowed_methods_label', 'Allowed HTTP Methods'))}</div>
+                  <div class="row" style="gap:8px;flex-wrap:wrap">
+                    ${['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'].map(m => {
+                      const checked = (state.secPolicy.sec_allowed_methods || []).includes(m);
+                      const locked = m === 'GET' || m === 'POST';
+                      return `<label style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;border:1px solid var(--border);background:var(--surface);font-size:12px;font-weight:600;cursor:${locked ? 'not-allowed' : 'pointer'}">
+                        <input type="checkbox" class="sec-method-cb" value="${m}" ${checked ? 'checked' : ''} ${locked ? 'disabled' : ''} style="accent-color:var(--accent)">
+                        <span class="mono">${m}</span>
+                      </label>`;
+                    }).join('')}
+                  </div>
+                </div>
+              </div>
+
+              <div class="grid grid-2">
+                <div class="code-box">
+                  <div class="code-box-head">
+                    <span>Nginx Config (/etc/nginx/sites-available/aba-payway.conf)</span>
+                    <button type="button" class="btn btn-sm btn-ghost" style="color:#94a3b8" data-action="copy" data-val="${esc(nginxConf)}">${ic('copy', 'ic-sm')}${esc(tr('copy_btn', 'Copy'))}</button>
+                  </div>
+                  <pre>${esc(nginxConf)}</pre>
+                </div>
+                <div class="code-box">
+                  <div class="code-box-head">
+                    <span>${esc(tr('ssl_commands_title', 'Quick VPS SSL Commands'))}</span>
+                    <button type="button" class="btn btn-sm btn-ghost" style="color:#94a3b8" data-action="copy" data-val="sudo khqr 5">${ic('copy', 'ic-sm')}${esc(tr('copy_btn', 'Copy'))}</button>
+                  </div>
+                  <pre># Option 1 — Auto Nginx + Free SSL via KHQR CLI:
+sudo khqr 5
+
+# Option 2 — Manual Certbot SSL:
+sudo apt install -y nginx certbot python3-certbot-nginx
+sudo certbot --nginx -d ${esc(dClean)}
+
+# Your live HTTPS URLs after setup:
+${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/
+${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/docs
+${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
+                </div>
               </div>
             ` : tab === 'cors' ? `
               <div class="grid grid-3 mb-20">
@@ -4265,7 +4643,156 @@
       }
 
       // Settings
-      if (a === 'settings-tab') { state.settingsTab = btn.dataset.val; render(); return; }
+      if (a === 'settings-tab') {
+        state.settingsTab = btn.dataset.val;
+        if (btn.dataset.val === 'domain' && !state.domainInfo) fetchDomainInfo();
+        render();
+        return;
+      }
+      if (a === 'detect-server-ip') {
+        state.domainIpDraft = '';
+        await fetchDomainInfo();
+        toast(tr('server_ip_detected', 'Server IP refreshed!'), 'success');
+        return;
+      }
+      if (a === 'save-domain') {
+        const domain = (document.getElementById('domain-input')?.value || state.domainDraft || '').trim();
+        const server_ip = (document.getElementById('domain-ip-input')?.value || state.domainIpDraft || '').trim();
+        const domain_ssl = !!document.getElementById('domain-ssl-toggle')?.checked;
+        state.domainSaving = true; render();
+        try {
+          const r = await api('/api/v1/admin/domain', {
+            method: 'PUT',
+            json: { custom_domain: domain, server_ip, domain_ssl, add_to_cors: true },
+          });
+          state.settings.custom_domain = r.custom_domain;
+          state.settings.server_ip = r.server_ip;
+          state.settings.domain_ssl = r.domain_ssl;
+          state.domainDraft = r.custom_domain;
+          state.domainIpDraft = r.server_ip || state.domainInfo?.detected_ip || '';
+          state.domainSslDraft = r.domain_ssl;
+          toast(tr('domain_saved_msg', 'Domain settings saved!'), 'success');
+        } catch (err) { toast(err.message, 'error'); }
+        finally { state.domainSaving = false; render(); }
+        return;
+      }
+      if (a === 'check-domain-dns') {
+        const domain = (document.getElementById('domain-input')?.value || state.domainDraft || '').trim();
+        const server_ip = (document.getElementById('domain-ip-input')?.value || state.domainIpDraft || '').trim();
+        if (!domain) { toast(tr('enter_domain_first', 'Enter a domain name first.'), 'error'); return; }
+        state.domainDraft = domain;
+        state.domainIpDraft = server_ip;
+        state.domainChecking = true; state.domainCheck = null; render();
+        try {
+          const r = await api('/api/v1/admin/domain/check-dns', {
+            method: 'POST',
+            json: { domain, server_ip },
+          });
+          state.domainCheck = r;
+          toast(r.status === 'connected' ? tr('dns_status_connected', 'DNS Connected!') : r.message, r.status === 'connected' ? 'success' : 'info');
+        } catch (err) { toast(err.message, 'error'); }
+        finally { state.domainChecking = false; render(); }
+        return;
+      }
+      if (a === 'install-nginx-only' || a === 'install-ssl') {
+        const wantSsl = a === 'install-ssl';
+        const domain = (document.getElementById('domain-input')?.value || state.domainDraft || '').trim();
+        const email = (document.getElementById('ssl-email-input')?.value || state.sslEmailDraft || '').trim();
+        if (!domain) { toast(tr('enter_domain_first', 'Enter a domain name first.'), 'error'); return; }
+        state.domainDraft = domain;
+        state.sslEmailDraft = email;
+        return askConfirm({
+          title: wantSsl ? tr('install_ssl_btn', 'Install SSL (Nginx + Certbot)') : tr('install_nginx_btn', 'Install Nginx'),
+          message: wantSsl
+            ? `${tr('install_ssl_confirm', "Install Nginx reverse proxy & free Let's Encrypt SSL certificate for")} "${domain}"?`
+            : `${tr('install_nginx_confirm', 'Auto-install & configure hardened Nginx reverse proxy for')} "${domain}"?`,
+          okText: wantSsl ? tr('install_ssl_btn', 'Install SSL') : tr('install_nginx_btn', 'Install Nginx'),
+          onOk: async () => {
+            state.sslInstalling = true; state.sslResult = null; render();
+            try {
+              const r = await api('/api/v1/admin/domain/install-ssl', {
+                method: 'POST',
+                json: { domain, email, port: state.domainInfo?.port || 8000, install_ssl: wantSsl },
+              });
+              state.sslResult = r;
+              if (r.ok) {
+                state.settings.custom_domain = r.domain;
+                if (wantSsl) {
+                  state.settings.domain_ssl = true;
+                  state.domainSslDraft = true;
+                  if (state.domainInfo) state.domainInfo.ssl_installed = true;
+                }
+                toast(r.message || (wantSsl ? tr('ssl_installed_title', 'SSL Installed!') : tr('nginx_installed_msg', 'Nginx installed!')), 'success');
+              } else {
+                toast(r.message || 'Setup requires host command', r.requires_host_cmd ? 'info' : 'error');
+              }
+            } catch (err) {
+              state.sslResult = { ok: false, message: err.message, logs: [err.message] };
+              toast(err.message, 'error');
+            } finally {
+              state.sslInstalling = false; render();
+            }
+          },
+        });
+      }
+      if (a === 'gen-login-path') {
+        try {
+          const r = await api('/api/v1/admin/login-path/random', { method: 'POST' });
+          state.loginPathDraft = r.random_path;
+          render();
+          toast(`${tr('random_path_generated', 'Generated path:')} ${r.random_path}`, 'info');
+        } catch (err) { toast(err.message, 'error'); }
+        return;
+      }
+      if (a === 'default-login-path') {
+        state.loginPathDraft = '';
+        render();
+        return;
+      }
+      if (a === 'gen-random-port') {
+        try {
+          const r = await api('/api/v1/admin/port/random', { method: 'POST' });
+          state.randomPortResult = r;
+          render();
+          copyText(r.command, `${tr('random_port_msg', 'Random port ready:')} ${r.port} (CLI copied!)`);
+        } catch (err) { toast(err.message, 'error'); }
+        return;
+      }
+      if (a === 'save-login-path') {
+        const val = (document.getElementById('login-path-input')?.value ?? state.loginPathDraft ?? '').trim();
+        state.loginPathSaving = true; render();
+        try {
+          const r = await api('/api/v1/admin/login-path', { method: 'PUT', json: { admin_login_path: val } });
+          state.loginPathInfo = r;
+          state.loginPathDraft = r.admin_login_path || '';
+          const newUrl = r.admin_login_path || '/';
+          try { window.history.replaceState(null, '', newUrl); } catch (_) {}
+          copyText(window.location.origin + (r.admin_login_path || '/login'), r.message);
+        } catch (err) { toast(err.message, 'error'); }
+        finally { state.loginPathSaving = false; render(); }
+        return;
+      }
+      if (a === 'save-sec-policy') {
+        const methods = Array.from(document.querySelectorAll('.sec-method-cb:checked')).map(cb => cb.value);
+        if (!methods.includes('GET')) methods.unshift('GET');
+        if (!methods.includes('POST')) methods.push('POST');
+        const payload = {
+          sec_headers_enabled: !!document.getElementById('sec-headers-toggle')?.checked,
+          sec_hsts_enabled: !!document.getElementById('sec-hsts-toggle')?.checked,
+          sec_hide_server: !!document.getElementById('sec-hide-server-toggle')?.checked,
+          sec_block_methods: !!document.getElementById('sec-block-methods-toggle')?.checked,
+          sec_block_sensitive: !!document.getElementById('sec-block-sensitive-toggle')?.checked,
+          sec_allowed_methods: methods,
+        };
+        state.secPolicySaving = true; render();
+        try {
+          const r = await api('/api/v1/admin/security-policy', { method: 'PUT', json: payload });
+          state.secPolicy = r.security_policy;
+          toast(tr('sec_policy_saved_msg', 'Security headers & HTTP method rules updated!'), 'success');
+        } catch (err) { toast(err.message, 'error'); }
+        finally { state.secPolicySaving = false; render(); }
+        return;
+      }
       if (a === 'tg-mode') { state.tgMode = btn.dataset.val; render(); return; }
       if (a === 'tg-select-chat') { state.settings.telegram_chat_id = btn.dataset.id; toast(`Selected chat ${btn.dataset.id}`, 'success'); render(); return; }
       if (a === 'tg-fetch') {
@@ -4454,12 +4981,29 @@
         state.docs.invoiceId = e.target.value;
       } else if (e.target.id === 'docs-wh-url') {
         state.docs.webhookTestUrl = e.target.value;
+      } else if (e.target.id === 'domain-input') {
+        state.domainDraft = e.target.value;
+        const pos = e.target.selectionStart;
+        render();
+        const el = document.getElementById('domain-input');
+        if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+      } else if (e.target.id === 'domain-ip-input') {
+        state.domainIpDraft = e.target.value;
+        const pos = e.target.selectionStart;
+        render();
+        const el = document.getElementById('domain-ip-input');
+        if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+      } else if (e.target.id === 'ssl-email-input') {
+        state.sslEmailDraft = e.target.value;
+      } else if (e.target.id === 'login-path-input') {
+        state.loginPathDraft = e.target.value;
       }
     });
 
     document.addEventListener('change', (e) => {
       if (e.target.classList?.contains('lang-select')) { loadLang(e.target.value); return; }
       if (e.target.id === 'toggle-live') { state.liveAuto = e.target.checked; render(); }
+      else if (e.target.id === 'domain-ssl-toggle') { state.domainSslDraft = e.target.checked; render(); }
       else if (e.target.id === 'cors-all') { state.settings.cors_origins = e.target.checked ? '*' : ''; render(); }
       else if (e.target.id === 'qr-merchant') { state.qr.code_merchant = e.target.value; }
       else if (e.target.id === 'qr-apikey') { state.qr.api_key = e.target.value; }
