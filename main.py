@@ -182,28 +182,33 @@ async def lifespan(app: FastAPI):
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        migrations = (
-            "ALTER TABLE merchant ADD COLUMN telegram_chat_id VARCHAR DEFAULT ''",
-            "ALTER TABLE order_tracking DROP COLUMN IF EXISTS qr_base64",
-            "ALTER TABLE merchant ADD COLUMN webhook_url VARCHAR DEFAULT ''",
-            "ALTER TABLE order_tracking ADD COLUMN callback_url VARCHAR DEFAULT ''",
-            "ALTER TABLE order_tracking ADD COLUMN webhook_status VARCHAR DEFAULT 'PENDING'",
-            "ALTER TABLE admin_user ADD COLUMN assigned_merchants VARCHAR DEFAULT ''",
-            "ALTER TABLE admin_user ADD COLUMN assigned_api_keys VARCHAR DEFAULT ''",
-            "ALTER TABLE admin_user ADD COLUMN is_weak_password INTEGER DEFAULT 0",
-            "ALTER TABLE admin_user ADD COLUMN totp_secret VARCHAR DEFAULT ''",
-            "ALTER TABLE admin_user ADD COLUMN totp_enabled INTEGER DEFAULT 0",
-        )
-        for stmt in migrations:
-            try:
+
+    migrations = (
+        "ALTER TABLE merchant ADD COLUMN telegram_chat_id VARCHAR DEFAULT ''",
+        "ALTER TABLE order_tracking DROP COLUMN IF EXISTS qr_base64",
+        "ALTER TABLE merchant ADD COLUMN webhook_url VARCHAR DEFAULT ''",
+        "ALTER TABLE order_tracking ADD COLUMN callback_url VARCHAR DEFAULT ''",
+        "ALTER TABLE order_tracking ADD COLUMN webhook_status VARCHAR DEFAULT 'PENDING'",
+        "ALTER TABLE admin_user ADD COLUMN assigned_merchants VARCHAR DEFAULT ''",
+        "ALTER TABLE admin_user ADD COLUMN assigned_api_keys VARCHAR DEFAULT ''",
+        "ALTER TABLE admin_user ADD COLUMN is_weak_password INTEGER DEFAULT 0",
+        "ALTER TABLE admin_user ADD COLUMN totp_secret VARCHAR DEFAULT ''",
+        "ALTER TABLE admin_user ADD COLUMN totp_enabled INTEGER DEFAULT 0",
+    )
+    # Run each migration and index in its own transaction so an already-existing
+    # column never aborts the PostgreSQL/Supabase transaction.
+    for stmt in migrations:
+        try:
+            async with engine.begin() as conn:
                 await conn.execute(text(stmt))
-            except Exception:
-                pass
-        for idx_stmt in _INDEX_STATEMENTS:
-            try:
+        except Exception:
+            pass
+    for idx_stmt in _INDEX_STATEMENTS:
+        try:
+            async with engine.begin() as conn:
                 await conn.execute(text(idx_stmt))
-            except Exception:
-                pass
+        except Exception:
+            pass
 
     print("LOG: [Database] Storage tables & performance indexes verified clean.")
     from service.admin_auth import seed_default_admin_if_empty

@@ -1,4 +1,6 @@
 import os
+import urllib.parse
+from uuid import uuid4
 from dotenv import load_dotenv
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
@@ -13,7 +15,13 @@ else:
     DATABASE_URL = raw_db_url
 
 IS_SQLITE = "sqlite" in DATABASE_URL
-IS_POSTGRES = "asyncpg" in DATABASE_URL
+IS_POSTGRES = "asyncpg" in DATABASE_URL or DATABASE_URL.startswith("postgresql://") or DATABASE_URL.startswith("postgres://")
+
+# Auto-normalize postgres:// or postgresql:// to postgresql+asyncpg://
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = "postgresql+asyncpg://" + DATABASE_URL[len("postgres://"):]
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = "postgresql+asyncpg://" + DATABASE_URL[len("postgresql://"):]
 
 API_KEY = os.getenv("API_KEY", "your_super_secret_api_key_here")
 ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
@@ -25,16 +33,38 @@ engine_kwargs = {
 }
 
 if IS_POSTGRES:
-    if "?" not in DATABASE_URL:
-        DATABASE_URL += "?prepared_statement_cache_size=0"
-    elif "prepared_statement_cache_size=0" not in DATABASE_URL:
-        DATABASE_URL += "&prepared_statement_cache_size=0"
-    engine_kwargs["pool_size"] = 10
-    engine_kwargs["max_overflow"] = 20
-    engine_kwargs["connect_args"] = {
+    # Clean incompatible query params (sslmode, pgbouncer, prepared_statement_cache_size)
+    # that cause asyncpg.connect() TypeError on Supabase / Neon / Render URLs.
+    parsed = urllib.parse.urlsplit(DATABASE_URL)
+    q_params = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+    clean_q = []
+    ssl_mode = None
+    for k, v in q_params:
+        kl = k.lower()
+        if kl == "sslmode":
+            ssl_mode = v.lower()
+        elif kl in ("pgbouncer", "prepared_statement_cache_size", "statement_cache_size"):
+            continue
+        else:
+            clean_q.append((k, v))
+    DATABASE_URL = urllib.parse.urlunsplit(
+        (parsed.scheme, parsed.netloc, parsed.path, urllib.parse.urlencode(clean_q), parsed.fragment)
+    )
+
+    connect_args = {
+        # Required for Supabase PgBouncer Transaction Pooler (port 6543)
         "statement_cache_size": 0,
         "prepared_statement_cache_size": 0,
+        "prepared_statement_name_func": lambda: f"__asyncpg_{uuid4()}__",
     }
+    if ssl_mode and ssl_mode != "disable":
+        connect_args["ssl"] = ssl_mode
+    elif "supabase.co" in DATABASE_URL or "supabase.com" in DATABASE_URL:
+        connect_args["ssl"] = "require"
+
+    engine_kwargs["pool_size"] = 10
+    engine_kwargs["max_overflow"] = 20
+    engine_kwargs["connect_args"] = connect_args
 elif IS_SQLITE:
     engine_kwargs["connect_args"] = {
         "check_same_thread": False,

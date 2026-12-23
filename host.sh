@@ -1339,8 +1339,10 @@ check_health() {
         echo " (free command not available on this OS)"
     fi
 
-    echo -e "\n${CYAN}--- API Health Check (/status) ---${NC}"
-    curl -s --max-time 3 http://127.0.0.1:8000/status || curl -s --max-time 3 http://127.0.0.1:8001/status || echo -e "${RED}API not responding on port 8000 or 8001${NC}"
+    echo -e "\n${CYAN}--- API Health Check (/status on port $(get_app_port)) ---${NC}"
+    local app_port
+    app_port="$(get_app_port)"
+    curl -s --max-time 3 "http://127.0.0.1:${app_port}/status" || curl -s --max-time 3 http://127.0.0.1:8000/status || curl -s --max-time 3 http://127.0.0.1:8001/status || echo -e "${RED}API not responding on port ${app_port}, 8000, or 8001${NC}"
     echo ""
 }
 
