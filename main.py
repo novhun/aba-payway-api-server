@@ -41,6 +41,7 @@ _SKIP_LOG_PREFIXES = (
     "/health",
     "/status",
     "/api/v1/admin/live-status",
+    "/api/v1/admin/analytics",
 )
 
 def _is_private_ip(ip: str) -> bool:
