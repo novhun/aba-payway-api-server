@@ -1608,15 +1608,29 @@
       if (view === 'settings' && age('settings') > 8000) fetchSettings();
     }
 
-    // Status Badge Helper
+    // Status Badge Helper (fully localized)
+    function statusLabel(s) {
+      const u = String(s || 'UNKNOWN').toUpperCase();
+      if (u === 'SUCCESS') return tr('success_tag', 'SUCCESS');
+      if (u === 'ACTIVE') return tr('status_active', 'ACTIVE');
+      if (u === 'DELIVERED') return tr('status_delivered', 'DELIVERED');
+      if (u === 'PENDING' || u === 'PROCESSING') return tr('pending', 'PENDING');
+      if (u === 'EXPIRED') return tr('expired_tag', 'EXPIRED');
+      if (u === 'FAILED') return tr('failed_tag', 'FAILED');
+      if (u === 'REVOKED') return tr('status_revoked', 'REVOKED');
+      if (u === 'INACTIVE') return tr('status_inactive', 'INACTIVE');
+      return u;
+    }
+
     function statusBadge(status) {
       const s = String(status || 'UNKNOWN').toUpperCase();
-      if (s === 'SUCCESS' || s === 'ACTIVE' || s === 'DELIVERED') return `<span class="badge b-success">${ic('checkCircle', 'ic-sm')}${esc(s)}</span>`;
-      if (s === 'PENDING' || s === 'PROCESSING') return `<span class="badge b-warning">${ic('refresh', 'ic-sm spin')}${esc(s === 'PENDING' ? tr('pending', 'PENDING') : s)}</span>`;
-      if (s === 'EXPIRED') return `<span class="badge b-neutral">${ic('clock', 'ic-sm')}${esc(s)}</span>`;
-      if (s === 'FAILED' || s === 'REVOKED' || s === 'INACTIVE') return `<span class="badge b-danger">${ic('xCircle', 'ic-sm')}${esc(s)}</span>`;
+      const lbl = statusLabel(s);
+      if (s === 'SUCCESS' || s === 'ACTIVE' || s === 'DELIVERED') return `<span class="badge b-success">${ic('checkCircle', 'ic-sm')}${esc(lbl)}</span>`;
+      if (s === 'PENDING' || s === 'PROCESSING') return `<span class="badge b-warning">${ic('refresh', 'ic-sm spin')}${esc(lbl)}</span>`;
+      if (s === 'EXPIRED') return `<span class="badge b-neutral">${ic('clock', 'ic-sm')}${esc(lbl)}</span>`;
+      if (s === 'FAILED' || s === 'REVOKED' || s === 'INACTIVE') return `<span class="badge b-danger">${ic('xCircle', 'ic-sm')}${esc(lbl)}</span>`;
       if (s === 'NONE') return `<span class="badge b-neutral">—</span>`;
-      return `<span class="badge b-info">${esc(s)}</span>`;
+      return `<span class="badge b-info">${esc(lbl)}</span>`;
     }
 
     function methodBadge(m) {
@@ -1688,9 +1702,9 @@
         <div class="engine-mini-row">
           <span style="display:flex;align-items:center;gap:6px;font-weight:600">
             <span class="live-dot ${b.is_running ? 'pulse' : 'warn'}"></span>
-            ${b.is_running ? 'Engine Ready' : 'Standby'}
+            ${esc(b.is_running ? tr('engine_ready', 'Engine Ready') : tr('standby', 'Standby'))}
           </span>
-          <span class="badge ${b.active_contexts > 0 ? 'b-accent' : 'b-neutral'} tabular">${b.active_contexts || 0} active</span>
+          <span class="badge ${b.active_contexts > 0 ? 'b-accent' : 'b-neutral'} tabular">${b.active_contexts || 0} ${esc(tr('active', 'active'))}</span>
         </div>
         <div class="engine-mini-row" style="color:var(--text-3);font-size:11.5px">
           <span>CPU <b class="tabular" style="color:var(--text)">${cpu}%</b></span>
@@ -1712,8 +1726,8 @@
             <div class="kpi-icon">${ic('ledger')}</div>
           </div>
           <div class="kpi-sub">
-            <span class="badge b-warning tabular">${fmtNum(d.pending_orders || 0)} pending</span>
-            <span class="badge b-danger tabular">${fmtNum((d.failed_orders || 0) + (d.expired_orders || 0))} fail/exp</span>
+            <span class="badge b-warning tabular">${fmtNum(d.pending_orders || 0)} ${esc(tr('pending_word', 'pending'))}</span>
+            <span class="badge b-danger tabular">${fmtNum((d.failed_orders || 0) + (d.expired_orders || 0))} ${esc(tr('fail_exp', 'fail/exp'))}</span>
           </div>
         </div>
         <div class="card kpi-card card-hover" style="--kpi-c:#10b981">
@@ -1725,8 +1739,8 @@
             <div class="kpi-icon">${ic('checkCircle')}</div>
           </div>
           <div class="kpi-sub">
-            <span class="badge b-success tabular">${rate}% rate</span>
-            <span>Verified payments</span>
+            <span class="badge b-success tabular">${rate}% ${esc(tr('rate_word', 'rate'))}</span>
+            <span>${esc(tr('verified_payments', 'Verified payments'))}</span>
           </div>
         </div>
         <div class="card kpi-card card-hover" style="--kpi-c:#3b82f6">
@@ -1737,7 +1751,7 @@
             </div>
             <div class="kpi-icon">${ic('dollar')}</div>
           </div>
-          <div class="kpi-sub"><span>US Dollar settled total</span></div>
+          <div class="kpi-sub"><span>${esc(tr('usd_settled_total', 'US Dollar settled total'))}</span></div>
         </div>
         <div class="card kpi-card card-hover" style="--kpi-c:#f43f5e">
           <div class="kpi-top">
@@ -1747,7 +1761,7 @@
             </div>
             <div class="kpi-icon">${ic('bolt')}</div>
           </div>
-          <div class="kpi-sub"><span>Cambodian Riel settled total</span></div>
+          <div class="kpi-sub"><span>${esc(tr('khr_settled_total', 'Cambodian Riel settled total'))}</span></div>
         </div>`;
     }
 
@@ -1769,7 +1783,7 @@
             <div class="kpi-icon" style="--kpi-c:#f59e0b">${ic('cpu')}</div>
           </div>
           <div class="progress-track"><div class="progress-fill" style="width:${Math.min(100, cpu)}%;background:${cpuCol}"></div></div>
-          <div class="row-between mt-12 hint"><span>${m.cpu?.cores || 1} ${esc(tr('cores', 'Cores'))}</span><span>Host Active</span></div>
+          <div class="row-between mt-12 hint"><span>${m.cpu?.cores || 1} ${esc(tr('cores', 'Cores'))}</span><span>${esc(tr('host_active', 'Host Active'))}</span></div>
         </div>
         <div class="card card-pad card-hover">
           <div class="row-between">
@@ -1780,7 +1794,7 @@
             <div class="kpi-icon" style="--kpi-c:#3b82f6">${ic('ram')}</div>
           </div>
           <div class="progress-track"><div class="progress-fill" style="width:${Math.min(100, ram)}%;background:${ramCol}"></div></div>
-          <div class="row-between mt-12 hint tabular"><span>${m.ram?.used_gb ?? 0} GB used</span><span>${m.ram?.free_gb ?? 0} GB free</span></div>
+          <div class="row-between mt-12 hint tabular"><span>${m.ram?.used_gb ?? 0} GB ${esc(tr('used', 'used'))}</span><span>${m.ram?.free_gb ?? 0} GB ${esc(tr('free', 'free'))}</span></div>
         </div>
         <div class="card card-pad card-hover">
           <div class="row-between">
@@ -1791,28 +1805,28 @@
             <div class="kpi-icon" style="--kpi-c:#a855f7">${ic('disk')}</div>
           </div>
           <div class="progress-track"><div class="progress-fill" style="width:${Math.min(100, disk)}%;background:#a855f7"></div></div>
-          <div class="row-between mt-12 hint tabular"><span>${m.storage?.used_gb ?? 0} GB used</span><span>${m.storage?.free_gb ?? 0} GB free</span></div>
+          <div class="row-between mt-12 hint tabular"><span>${m.storage?.used_gb ?? 0} GB ${esc(tr('used', 'used'))}</span><span>${m.storage?.free_gb ?? 0} GB ${esc(tr('free', 'free'))}</span></div>
         </div>
         <div class="card card-pad card-hover">
           <div class="row-between">
             <div>
               <div class="kpi-label">${esc(tr('engine_status', 'Chromium Engine'))}</div>
-              <div style="font-size:18px;font-weight:800;margin-top:5px;color:${b.is_running ? 'var(--success)' : 'var(--warning)'}">${b.is_running ? 'Singleton Ready' : 'Standby'}</div>
+              <div style="font-size:18px;font-weight:800;margin-top:5px;color:${b.is_running ? 'var(--success)' : 'var(--warning)'}">${esc(b.is_running ? tr('singleton_ready', 'Singleton Ready') : tr('standby', 'Standby'))}</div>
             </div>
             <div class="kpi-icon" style="--kpi-c:#10b981">${ic('globe')}</div>
           </div>
           <div class="row-between mt-12" style="padding:6px 10px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);font-size:12px">
             <span style="color:var(--text-2)">${esc(tr('active_contexts', 'Active Tasks'))}</span>
-            <span class="badge ${b.active_contexts > 0 ? 'b-accent' : 'b-neutral'} tabular">${b.active_contexts ?? 0} running</span>
+            <span class="badge ${b.active_contexts > 0 ? 'b-accent' : 'b-neutral'} tabular">${b.active_contexts ?? 0} ${esc(tr('running', 'running'))}</span>
           </div>
-          <div class="row-between mt-12 hint tabular"><span>Engine RAM: <b style="color:var(--text)">${m.process?.memory_mb ?? 0} MB</b></span><span>Low-Overhead</span></div>
+          <div class="row-between mt-12 hint tabular"><span>${esc(tr('process_ram', 'Engine RAM'))}: <b style="color:var(--text)">${m.process?.memory_mb ?? 0} MB</b></span><span>${esc(tr('low_overhead', 'Low-Overhead'))}</span></div>
         </div>`;
     }
 
     // Crisp Interactive SVG 7-Day Trend Chart
     function buildTrendChart() {
       const trend = state.dashboard.trend || [];
-      if (!trend.length) return `<div class="empty-state">${ic('logs', 'ic-lg')}<span>No 7-day trend data yet</span></div>`;
+      if (!trend.length) return `<div class="empty-state">${ic('logs', 'ic-lg')}<span>${esc(tr('no_trend_data', 'No 7-day trend data yet'))}</span></div>`;
       const W = 680, H = 250, padL = 38, padR = 16, padT = 18, padB = 34;
       const plotW = W - padL - padR, plotH = H - padT - padB;
       const maxVal = Math.max(...trend.map(x => x.total), 4);
@@ -1861,10 +1875,10 @@
     function buildStatusDonut() {
       const d = state.dashboard;
       const items = [
-        { label: 'Success', val: d.success_orders || 0, color: '#10b981' },
-        { label: 'Pending', val: d.pending_orders || 0, color: '#f59e0b' },
-        { label: 'Expired', val: d.expired_orders || 0, color: '#64748b' },
-        { label: 'Failed', val: d.failed_orders || 0, color: '#ef4444' },
+        { label: tr('success_tag', 'Success'), val: d.success_orders || 0, color: '#10b981' },
+        { label: tr('pending', 'Pending'), val: d.pending_orders || 0, color: '#f59e0b' },
+        { label: tr('expired_tag', 'Expired'), val: d.expired_orders || 0, color: '#64748b' },
+        { label: tr('failed_tag', 'Failed'), val: d.failed_orders || 0, color: '#ef4444' },
       ];
       const total = items.reduce((a, b) => a + b.val, 0);
       const R = 48, C = 2 * Math.PI * R;
@@ -1889,14 +1903,14 @@
           <svg width="128" height="128" viewBox="0 0 128 128" style="flex-shrink:0">
             ${rings}
             <text x="64" y="61" text-anchor="middle" fill="var(--text)" font-size="19" font-weight="800">${fmtNum(total)}</text>
-            <text x="64" y="77" text-anchor="middle" fill="var(--text-3)" font-size="10.5">Orders</text>
+            <text x="64" y="77" text-anchor="middle" fill="var(--text-3)" font-size="10.5">${esc(tr('orders_word', 'Orders'))}</text>
           </svg>
           <div style="flex:1;min-width:120px;display:flex;flex-direction:column;gap:8px">${legend}</div>
         </div>
         <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center">
-          <div><div class="hint">Merchants</div><b class="tabular" style="font-size:16px">${d.active_merchants || 0}</b></div>
-          <div><div class="hint">API Keys</div><b class="tabular" style="font-size:16px">${d.active_api_keys || 0}</b></div>
-          <div><div class="hint">DB Size</div><b class="tabular" style="font-size:14px">${fmtBytes(d.db_size_bytes || 0)}</b></div>
+          <div><div class="hint">${esc(tr('merchants_short', 'Merchants'))}</div><b class="tabular" style="font-size:16px">${d.active_merchants || 0}</b></div>
+          <div><div class="hint">${esc(tr('api_keys_short', 'API Keys'))}</div><b class="tabular" style="font-size:16px">${d.active_api_keys || 0}</b></div>
+          <div><div class="hint">${esc(tr('db_size', 'DB Size'))}</div><b class="tabular" style="font-size:14px">${fmtBytes(d.db_size_bytes || 0)}</b></div>
         </div>`;
     }
 
@@ -1913,7 +1927,7 @@
         return true;
       });
       if (!filtered.length) {
-        return `<tr><td colspan="7"><div class="empty-state">${ic('ledger', 'ic-lg')}<span>No matching tasks found</span></div></td></tr>`;
+        return `<tr><td colspan="7"><div class="empty-state">${ic('ledger', 'ic-lg')}<span>${esc(tr('no_matching_tasks', 'No matching tasks found'))}</span></div></td></tr>`;
       }
       return filtered.map(r => `
         <tr>
@@ -1928,13 +1942,13 @@
             <span class="badge ${r.currency === 'USD' ? 'b-info' : 'b-danger'}" style="margin-left:4px">${esc(r.currency)}</span>
           </td>
           <td>
-            ${r.tran_id ? `<span class="code-chip">${esc(r.tran_id)} <button class="copy-btn" data-action="copy" data-val="${esc(r.tran_id)}" title="Copy">${ic('copy', 'ic-sm')}</button></span>` : '<span class="hint">—</span>'}
+            ${r.tran_id ? `<span class="code-chip">${esc(r.tran_id)} <button class="copy-btn" data-action="copy" data-val="${esc(r.tran_id)}" title="${esc(tr('copy_btn', 'Copy'))}">${ic('copy', 'ic-sm')}</button></span>` : '<span class="hint">—</span>'}
           </td>
           <td class="hint tabular">${fmtDate(r.updated_at)}</td>
           <td style="text-align:right">
             <div class="row" style="justify-content:flex-end;gap:4px">
-              ${r.receipt_link ? `<a class="btn btn-sm" href="${esc(r.receipt_link)}" target="_blank" rel="noopener">${ic('ext', 'ic-sm')}Receipt</a>` : ''}
-              <button class="btn btn-sm btn-ghost" data-action="quick-verify" data-id="${r.id}">${ic('eye', 'ic-sm')}Verify</button>
+              ${r.receipt_link ? `<a class="btn btn-sm" href="${esc(r.receipt_link)}" target="_blank" rel="noopener">${ic('ext', 'ic-sm')}${esc(tr('view_receipt', 'Receipt'))}</a>` : ''}
+              <button class="btn btn-sm btn-ghost" data-action="quick-verify" data-id="${r.id}">${ic('eye', 'ic-sm')}${esc(tr('verify', 'Verify'))}</button>
             </div>
           </td>
         </tr>`).join('');
@@ -1954,11 +1968,11 @@
             <span class="badge ${b.is_running ? 'b-success' : 'b-warning'}">${b.is_running ? esc(tr('engine_online', 'Chromium Online')) : esc(tr('engine_offline', 'Standby'))}</span>
           </div>
           <div class="row">
-            <span class="hint tabular">Synced: <b id="live-sync-time" style="color:var(--text)">${esc(state.lastSync)}</b></span>
+            <span class="hint tabular">${esc(tr('synced', 'Synced'))}: <b id="live-sync-time" style="color:var(--text)">${esc(state.lastSync)}</b></span>
             <label class="switch">
               <input type="checkbox" id="toggle-live" ${state.liveAuto ? 'checked' : ''}>
               <span class="switch-track"></span>
-              <span>Live (2.5s)</span>
+              <span>${esc(tr('live_25s', 'Live (2.5s)'))}</span>
             </label>
             <button class="btn btn-sm" data-action="refresh-dashboard">${ic('refresh', state.loading ? 'ic-sm spin' : 'ic-sm')}${esc(tr('refresh', 'Refresh'))}</button>
           </div>
@@ -1972,7 +1986,7 @@
             <div class="card-head">
               <h3 class="card-title">${ic('logs', 'ic-sm')}${esc(tr('trend_7d', '7-Day Transaction Trend'))}</h3>
               <div class="row hint tabular">
-                <b style="color:var(--accent)">${fmtNum(sumT)}</b> total &bull;
+                <b style="color:var(--accent)">${fmtNum(sumT)}</b> ${esc(tr('total', 'total'))} &bull;
                 <b style="color:var(--success)">$${fmtNum(sumUsd, 2)}</b> &bull;
                 <b style="color:#f43f5e">${fmtNum(sumKhr)} ៛</b>
               </div>
@@ -1992,15 +2006,15 @@
             <h3 class="card-title">
               ${ic('bolt', 'ic-sm')}
               ${esc(tr('realtime_tasks', 'Real-Time Automation Tasks'))}
-              <span class="badge b-accent tabular">${(state.dashboard.recent_tasks || []).length} latest</span>
+              <span class="badge b-accent tabular">${(state.dashboard.recent_tasks || []).length} ${esc(tr('latest', 'latest'))}</span>
             </h3>
             <div class="row">
               <div class="pills">
-                ${['ALL', 'PENDING', 'SUCCESS', 'EXPIRED', 'FAILED'].map(s => `<button class="pill ${state.taskStatusFilter === s ? 'active' : ''}" data-action="task-filter" data-val="${s}">${s}</button>`).join('')}
+                ${['ALL', 'PENDING', 'SUCCESS', 'EXPIRED', 'FAILED'].map(s => `<button class="pill ${state.taskStatusFilter === s ? 'active' : ''}" data-action="task-filter" data-val="${s}">${esc(s === 'ALL' ? tr('all_word', 'ALL') : s === 'PENDING' ? tr('pending', 'PENDING') : s === 'SUCCESS' ? tr('success_tag', 'SUCCESS') : s === 'EXPIRED' ? tr('expired_tag', 'EXPIRED') : tr('failed_tag', 'FAILED'))}</button>`).join('')}
               </div>
               <div class="input-icon-wrap" style="width:200px">
                 ${ic('search', 'ic-sm')}
-                <input class="input input-sm" id="task-search-input" value="${esc(state.taskSearch)}" placeholder="Search ID, merchant...">
+                <input class="input input-sm" id="task-search-input" value="${esc(state.taskSearch)}" placeholder="${esc(tr('search_id_merchant', 'Search ID, merchant...'))}">
               </div>
             </div>
           </div>
@@ -2008,7 +2022,7 @@
             <table>
               <thead>
                 <tr>
-                  <th>ID</th><th>Status</th><th>Merchant</th><th>Amount</th><th>Transaction ID</th><th>Updated</th><th style="text-align:right">Actions</th>
+                  <th>${esc(tr('id', 'ID'))}</th><th>${esc(tr('status', 'Status'))}</th><th>${esc(tr('merchant', 'Merchant'))}</th><th>${esc(tr('amount', 'Amount'))}</th><th>${esc(tr('tran_id', 'Transaction ID'))}</th><th>${esc(tr('updated', 'Updated'))}</th><th style="text-align:right">${esc(tr('actions_col', 'Actions'))}</th>
                 </tr>
               </thead>
               <tbody id="dash-tasks-body">${buildDashTasksBody()}</tbody>
@@ -2031,28 +2045,28 @@
           <div class="row" style="gap:10px">
             <div class="input-icon-wrap" style="flex:1;min-width:190px">
               ${ic('search', 'ic-sm')}
-              <input class="input" id="ledger-search" value="${esc(f.search)}" placeholder="${esc(tr('search', 'Search merchant, code, tran ID, amount...'))}">
+              <input class="input" id="ledger-search" value="${esc(f.search)}" placeholder="${esc(tr('search_ledger', 'Search merchant, code, tran ID, amount...'))}">
             </div>
             <select class="select" id="ledger-status" style="width:140px">
-              ${['ALL', 'PENDING', 'SUCCESS', 'FAILED', 'EXPIRED'].map(s => `<option value="${s}" ${f.status === s ? 'selected' : ''}>${s === 'ALL' ? 'All Status' : s}</option>`).join('')}
+              ${['ALL', 'PENDING', 'SUCCESS', 'FAILED', 'EXPIRED'].map(s => `<option value="${s}" ${f.status === s ? 'selected' : ''}>${esc(s === 'ALL' ? tr('all_status', 'All Status') : s === 'PENDING' ? tr('pending', 'PENDING') : s === 'SUCCESS' ? tr('success_tag', 'SUCCESS') : s === 'FAILED' ? tr('failed_tag', 'FAILED') : tr('expired_tag', 'EXPIRED'))}</option>`).join('')}
             </select>
             <select class="select" id="ledger-merchant" style="width:185px">
-              <option value="ALL">All Merchants</option>
+              <option value="ALL">${esc(tr('all_merchants', 'All Merchants'))}</option>
               ${(state.ledger.available_merchants || []).map(m => `<option value="${esc(m)}" ${f.merchant_name === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
             </select>
-            <input class="input" id="ledger-start" type="date" value="${esc(f.start_date)}" style="width:155px" title="Start date">
-            <input class="input" id="ledger-end" type="date" value="${esc(f.end_date)}" style="width:155px" title="End date">
+            <input class="input" id="ledger-start" type="date" value="${esc(f.start_date)}" style="width:155px" title="${esc(tr('filter_start', 'Start date'))}">
+            <input class="input" id="ledger-end" type="date" value="${esc(f.end_date)}" style="width:155px" title="${esc(tr('filter_end', 'End date'))}">
             <button class="btn btn-primary" data-action="apply-ledger">${ic('search', 'ic-sm')}${esc(tr('apply_filters', 'Apply'))}</button>
             <button class="btn" data-action="clear-ledger">${esc(tr('clear_filters', 'Clear'))}</button>
           </div>
         </div>
 
         <div class="summary-strip mb-16 tabular">
-          <span>Matching: <b>${fmtNum(sum.total ?? orders.length)}</b></span>
-          <span>Success: <b style="color:var(--success)">${fmtNum(sum.success ?? 0)}</b></span>
-          <span>Pending: <b style="color:var(--warning)">${fmtNum(sum.pending ?? 0)}</b></span>
-          <span>USD Settled: <b style="color:var(--info)">$${fmtNum(sum.revenue_usd ?? 0, 2)}</b></span>
-          <span>KHR Settled: <b style="color:#f43f5e">${fmtNum(sum.revenue_khr ?? 0)} ៛</b></span>
+          <span>${esc(tr('matching', 'Matching'))}: <b>${fmtNum(sum.total ?? orders.length)}</b></span>
+          <span>${esc(tr('success_tag', 'Success'))}: <b style="color:var(--success)">${fmtNum(sum.success ?? 0)}</b></span>
+          <span>${esc(tr('pending', 'Pending'))}: <b style="color:var(--warning)">${fmtNum(sum.pending ?? 0)}</b></span>
+          <span>${esc(tr('usd_settled', 'USD Settled'))}: <b style="color:var(--info)">$${fmtNum(sum.revenue_usd ?? 0, 2)}</b></span>
+          <span>${esc(tr('khr_settled', 'KHR Settled'))}: <b style="color:#f43f5e">${fmtNum(sum.revenue_khr ?? 0)} ៛</b></span>
         </div>
 
         <div class="card">
@@ -2068,7 +2082,7 @@
           <div class="table-wrap">
             <table>
               <thead>
-                <tr><th>ID</th><th>Merchant</th><th>Amount</th><th>Status</th><th>Webhook</th><th>Transaction ID</th><th>Updated</th><th style="text-align:right">Actions</th></tr>
+                <tr><th>${esc(tr('id', 'ID'))}</th><th>${esc(tr('merchant', 'Merchant'))}</th><th>${esc(tr('amount', 'Amount'))}</th><th>${esc(tr('status', 'Status'))}</th><th>${esc(tr('webhook_col', 'Webhook'))}</th><th>${esc(tr('tran_id', 'Transaction ID'))}</th><th>${esc(tr('updated', 'Updated'))}</th><th style="text-align:right">${esc(tr('actions_col', 'Actions'))}</th></tr>
               </thead>
               <tbody>
                 ${state.loading && !orders.length ? `<tr><td colspan="8"><div class="skel" style="height:28px;margin:8px 0"></div><div class="skel" style="height:28px;margin:8px 0"></div></td></tr>` :
@@ -2096,10 +2110,10 @@
             </table>
           </div>
           <div class="pagination">
-            <span class="tabular">Showing <b>${slice.length}</b> of <b>${orders.length}</b> rows &bull; Page ${state.ledgerPage}/${totalPages}</span>
+            <span class="tabular">${esc(tr('showing', 'Showing'))} <b>${slice.length}</b> ${esc(tr('of_word', 'of'))} <b>${orders.length}</b> ${esc(tr('rows_word', 'rows'))} &bull; ${esc(tr('page_word', 'Page'))} ${state.ledgerPage}/${totalPages}</span>
             <div class="row">
-              <button class="btn btn-sm" data-action="ledger-prev" ${state.ledgerPage <= 1 ? 'disabled' : ''}>Prev</button>
-              <button class="btn btn-sm" data-action="ledger-next" ${state.ledgerPage >= totalPages ? 'disabled' : ''}>Next</button>
+              <button class="btn btn-sm" data-action="ledger-prev" ${state.ledgerPage <= 1 ? 'disabled' : ''}>${esc(tr('prev_btn', 'Prev'))}</button>
+              <button class="btn btn-sm" data-action="ledger-next" ${state.ledgerPage >= totalPages ? 'disabled' : ''}>${esc(tr('next_btn', 'Next'))}</button>
             </div>
           </div>
         </div>`;
@@ -2115,7 +2129,7 @@
       });
 
       const body = !filtered.length
-        ? `<div class="card"><div class="empty-state">${ic('merchants', 'ic-lg')}<span>No merchants found</span><button class="btn btn-primary btn-sm mt-12" data-action="open-merchant">${ic('plus', 'ic-sm')}${esc(tr('add_merchant', 'Add Merchant'))}</button></div></div>`
+        ? `<div class="card"><div class="empty-state">${ic('merchants', 'ic-lg')}<span>${esc(tr('no_merchants', 'No merchants found'))}</span><button class="btn btn-primary btn-sm mt-12" data-action="open-merchant">${ic('plus', 'ic-sm')}${esc(tr('add_merchant', 'Add Merchant'))}</button></div></div>`
         : state.merchantViewMode === 'grid'
           ? `<div class="grid grid-3">${filtered.map(m => {
               const tgIds = (m.telegram_chat_id || '').split(',').map(s => s.trim()).filter(Boolean);
@@ -2132,36 +2146,36 @@
                   </div>
                   ${statusBadge(m.status)}
                 </div>
-                <div style="font-size:12.5px;color:var(--text-2);min-height:18px">${esc(m.description || 'No description')}</div>
+                <div style="font-size:12.5px;color:var(--text-2);min-height:18px">${esc(m.description || tr('no_description', 'No description'))}</div>
                 <div class="row">
-                  <a class="badge b-info" href="${esc(m.payment_link_usd)}" target="_blank" rel="noopener">${ic('ext', 'ic-sm')}USD Link</a>
-                  <a class="badge b-danger" href="${esc(m.payment_link_khr)}" target="_blank" rel="noopener">${ic('ext', 'ic-sm')}KHR Link</a>
-                  ${m.webhook_url ? `<span class="badge b-purple" title="${esc(m.webhook_url)}">${ic('webhook', 'ic-sm')}Webhook</span>` : `<span class="badge b-neutral">No Webhook</span>`}
+                  <a class="badge b-info" href="${esc(m.payment_link_usd)}" target="_blank" rel="noopener">${ic('ext', 'ic-sm')}${esc(tr('usd_link', 'USD Link'))}</a>
+                  <a class="badge b-danger" href="${esc(m.payment_link_khr)}" target="_blank" rel="noopener">${ic('ext', 'ic-sm')}${esc(tr('khr_link', 'KHR Link'))}</a>
+                  ${m.webhook_url ? `<span class="badge b-purple" title="${esc(m.webhook_url)}">${ic('webhook', 'ic-sm')}${esc(tr('webhook_col', 'Webhook'))}</span>` : `<span class="badge b-neutral">${esc(tr('no_webhook', 'No Webhook'))}</span>`}
                 </div>
                 <div class="row">
-                  ${tgIds.length ? tgIds.map(id => `<span class="badge b-success mono">${ic('send', 'ic-sm')}${esc(id)}</span>`).join('') : `<span class="badge b-neutral">TG: Global Default</span>`}
+                  ${tgIds.length ? tgIds.map(id => `<span class="badge b-success mono">${ic('send', 'ic-sm')}${esc(id)}</span>`).join('') : `<span class="badge b-neutral">${esc(tr('tg_global', 'TG: Global Default'))}</span>`}
                 </div>
                 <div class="row" style="margin-top:auto;padding-top:12px;border-top:1px solid var(--border)">
                   <button class="btn btn-sm" style="flex:1" data-action="edit-merchant" data-code="${esc(m.code_merchant)}">${ic('edit', 'ic-sm')}${esc(tr('edit', 'Edit'))}</button>
-                  ${m.webhook_url ? `<button class="btn btn-sm" data-action="test-merchant-webhook" data-url="${esc(m.webhook_url)}" title="Test Webhook Ping">${ic('webhook', 'ic-sm')}Ping</button>` : ''}
-                  ${state.botProfile?.username ? `<button class="btn btn-sm btn-success" data-action="invite-tg" data-code="${esc(m.code_merchant)}" title="1-Click Invite Bot">${ic('link', 'ic-sm')}TG</button>` : ''}
+                  ${m.webhook_url ? `<button class="btn btn-sm" data-action="test-merchant-webhook" data-url="${esc(m.webhook_url)}" title="${esc(tr('test_ping_btn', 'Test Ping'))}">${ic('webhook', 'ic-sm')}${esc(tr('ping_btn', 'Ping'))}</button>` : ''}
+                  ${state.botProfile?.username ? `<button class="btn btn-sm btn-success" data-action="invite-tg" data-code="${esc(m.code_merchant)}" title="${esc(tr('invite_bot_to_merchant_group', '1-Click Invite Bot'))}">${ic('link', 'ic-sm')}TG</button>` : ''}
                 </div>
               </div>`;
             }).join('')}</div>`
           : `<div class="card"><div class="table-wrap"><table>
-              <thead><tr><th>Code</th><th>Name</th><th>Links</th><th>Telegram</th><th>Webhook</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
+              <thead><tr><th>${esc(tr('code_merchant', 'Code'))}</th><th>${esc(tr('name', 'Name'))}</th><th>${esc(tr('links', 'Links'))}</th><th>Telegram</th><th>${esc(tr('webhook_col', 'Webhook'))}</th><th>${esc(tr('status', 'Status'))}</th><th style="text-align:right">${esc(tr('actions_col', 'Actions'))}</th></tr></thead>
               <tbody>${filtered.map(m => `
                 <tr>
                   <td><span class="code-chip">${esc(m.code_merchant)}</span></td>
                   <td><b>${esc(m.name)}</b><div class="hint truncate" style="max-width:220px">${esc(m.description || '')}</div></td>
                   <td><div class="row"><a class="badge b-info" href="${esc(m.payment_link_usd)}" target="_blank">USD</a><a class="badge b-danger" href="${esc(m.payment_link_khr)}" target="_blank">KHR</a></div></td>
-                  <td>${m.telegram_chat_id ? `<span class="badge b-success mono">${esc(m.telegram_chat_id)}</span>` : '<span class="badge b-neutral">Global</span>'}</td>
-                  <td>${m.webhook_url ? `<span class="badge b-purple" title="${esc(m.webhook_url)}">Active</span>` : '<span class="hint">—</span>'}</td>
+                  <td>${m.telegram_chat_id ? `<span class="badge b-success mono">${esc(m.telegram_chat_id)}</span>` : `<span class="badge b-neutral">${esc(tr('global_word', 'Global'))}</span>`}</td>
+                  <td>${m.webhook_url ? `<span class="badge b-purple" title="${esc(m.webhook_url)}">${esc(tr('active', 'Active'))}</span>` : '<span class="hint">—</span>'}</td>
                   <td>${statusBadge(m.status)}</td>
                   <td style="text-align:right">
                     <div class="row" style="justify-content:flex-end">
-                      ${m.webhook_url ? `<button class="btn btn-sm" data-action="test-merchant-webhook" data-url="${esc(m.webhook_url)}">Ping</button>` : ''}
-                      <button class="btn btn-sm" data-action="edit-merchant" data-code="${esc(m.code_merchant)}">${ic('edit', 'ic-sm')}Edit</button>
+                      ${m.webhook_url ? `<button class="btn btn-sm" data-action="test-merchant-webhook" data-url="${esc(m.webhook_url)}">${esc(tr('ping_btn', 'Ping'))}</button>` : ''}
+                      <button class="btn btn-sm" data-action="edit-merchant" data-code="${esc(m.code_merchant)}">${ic('edit', 'ic-sm')}${esc(tr('edit', 'Edit'))}</button>
                     </div>
                   </td>
                 </tr>`).join('')}</tbody>
@@ -2173,18 +2187,18 @@
             <div class="row" style="flex:1">
               <div class="input-icon-wrap" style="flex:1;max-width:280px">
                 ${ic('search', 'ic-sm')}
-                <input class="input" id="merchant-search" value="${esc(state.merchantSearch)}" placeholder="Search merchants...">
+                <input class="input" id="merchant-search" value="${esc(state.merchantSearch)}" placeholder="${esc(tr('search_merchants', 'Search merchants...'))}">
               </div>
               <div class="pills">
-                ${['ALL', 'ACTIVE', 'INACTIVE'].map(s => `<button class="pill ${state.merchantStatusFilter === s ? 'active' : ''}" data-action="merchant-status-filter" data-val="${s}">${s}</button>`).join('')}
+                ${['ALL', 'ACTIVE', 'INACTIVE'].map(s => `<button class="pill ${state.merchantStatusFilter === s ? 'active' : ''}" data-action="merchant-status-filter" data-val="${s}">${esc(s === 'ALL' ? tr('all_word', 'ALL') : statusLabel(s))}</button>`).join('')}
               </div>
             </div>
             <div class="row">
               <div class="pills">
-                <button class="pill ${state.merchantViewMode === 'grid' ? 'active' : ''}" data-action="merchant-view-mode" data-val="grid">${ic('grid', 'ic-sm')}</button>
-                <button class="pill ${state.merchantViewMode === 'table' ? 'active' : ''}" data-action="merchant-view-mode" data-val="table">${ic('list', 'ic-sm')}</button>
+                <button class="pill ${state.merchantViewMode === 'grid' ? 'active' : ''}" data-action="merchant-view-mode" data-val="grid" title="${esc(tr('view_grid', 'Grid View'))}">${ic('grid', 'ic-sm')}</button>
+                <button class="pill ${state.merchantViewMode === 'table' ? 'active' : ''}" data-action="merchant-view-mode" data-val="table" title="${esc(tr('view_table', 'Table View'))}">${ic('list', 'ic-sm')}</button>
               </div>
-              <button class="btn btn-sm" data-action="refresh-merchants">${ic('refresh', 'ic-sm')}</button>
+              <button class="btn btn-sm" data-action="refresh-merchants" title="${esc(tr('refresh', 'Refresh'))}">${ic('refresh', 'ic-sm')}</button>
               <button class="btn btn-primary" data-action="open-merchant">${ic('plus', 'ic-sm')}${esc(tr('add_merchant', 'Add Merchant'))}</button>
             </div>
           </div>
@@ -2202,33 +2216,33 @@
       return `
         <div class="grid grid-qr">
           <div class="card card-pad">
-            <h3 class="card-title mb-16">${ic('qr', 'ic-sm')}Generate Test KHQR Payment</h3>
+            <h3 class="card-title mb-16">${ic('qr', 'ic-sm')}${esc(tr('generate_test_qr', 'Generate Test KHQR Payment'))}</h3>
             <form id="qr-form">
               <div class="field">
-                <label class="label">Merchant</label>
+                <label class="label">${esc(tr('merchant', 'Merchant'))}</label>
                 <select class="select" id="qr-merchant" required>
-                  <option value="">Select active merchant...</option>
+                  <option value="">${esc(tr('select_active_merchant', 'Select active merchant...'))}</option>
                   ${activeMerchants.map(m => `<option value="${esc(m.code_merchant)}" ${q.code_merchant === m.code_merchant ? 'selected' : ''}>${esc(m.name)} (${esc(m.code_merchant)})</option>`).join('')}
                 </select>
               </div>
               <div class="field">
-                <label class="label">Currency</label>
+                <label class="label">${esc(tr('currency_label', 'Currency'))}</label>
                 <div class="pills" style="width:100%">
                   <button type="button" class="pill ${q.currency === 'USD' ? 'active' : ''}" style="flex:1" data-action="qr-currency" data-val="USD">USD ($)</button>
                   <button type="button" class="pill ${q.currency === 'KHR' ? 'active' : ''}" style="flex:1" data-action="qr-currency" data-val="KHR">KHR (៛)</button>
                 </div>
               </div>
               <div class="field">
-                <label class="label">Amount</label>
+                <label class="label">${esc(tr('amount', 'Amount'))}</label>
                 <input class="input tabular" id="qr-amount" type="number" step="0.01" min="0.01" value="${esc(q.amount)}" style="font-size:18px;font-weight:700;height:46px" required>
                 <div class="row mt-12" style="gap:6px">
                   ${presets.map(p => `<button type="button" class="btn btn-sm" data-action="qr-preset" data-val="${p}">${q.currency === 'USD' ? '$' + p : fmtNum(p) + ' ៛'}</button>`).join('')}
                 </div>
               </div>
               <div class="field">
-                <label class="label">API Key</label>
+                <label class="label">${esc(tr('api_key_value', 'API Key'))}</label>
                 <select class="select" id="qr-apikey" required>
-                  <option value="">Select active API key...</option>
+                  <option value="">${esc(tr('select_active_apikey', 'Select active API key...'))}</option>
                   ${activeKeys.map(k => `<option value="${esc(k.key_value)}" ${q.api_key === k.key_value ? 'selected' : ''}>${esc(k.name)}</option>`).join('')}
                 </select>
               </div>
@@ -2240,12 +2254,12 @@
             ${q.invoiceId ? `
               <div class="alert-box info mt-16">
                 <div class="row-between">
-                  <span>Active Invoice: <b class="mono">#${q.invoiceId}</b></span>
-                  ${q.status ? statusBadge(q.status) : '<span class="badge b-warning">WAITING</span>'}
+                  <span>${esc(tr('active_invoice', 'Active Invoice'))}: <b class="mono">#${q.invoiceId}</b></span>
+                  ${q.status ? statusBadge(q.status) : `<span class="badge b-warning">${esc(tr('waiting_word', 'WAITING'))}</span>`}
                 </div>
                 <div class="row mt-12">
-                  <button class="btn btn-sm" data-action="copy" data-val="${esc(window.location.origin + '/api/v1/payment/qr-code/verify/' + q.invoiceId)}">${ic('copy', 'ic-sm')}Copy URL</button>
-                  <a class="btn btn-sm" href="/api/v1/payment/qr-code/download/${q.invoiceId}" download>${ic('download', 'ic-sm')}Download PNG</a>
+                  <button class="btn btn-sm" data-action="copy" data-val="${esc(window.location.origin + '/api/v1/payment/qr-code/verify/' + q.invoiceId)}">${ic('copy', 'ic-sm')}${esc(tr('copy_url', 'Copy URL'))}</button>
+                  <a class="btn btn-sm" href="/api/v1/payment/qr-code/download/${q.invoiceId}" download>${ic('download', 'ic-sm')}${esc(tr('download_png', 'Download PNG'))}</a>
                 </div>
               </div>` : ''}
           </div>
@@ -2253,19 +2267,19 @@
           <div class="phone-frame">
             <div class="phone-notch"></div>
             <div class="row-between" style="padding:0 4px">
-              <span style="font-weight:700;font-size:13px">Live Preview</span>
-              ${q.countdown !== null ? `<span class="badge b-danger tabular" id="qr-countdown-badge">${fmtCountdown(q.countdown)}</span>` : '<span class="badge b-neutral">Idle</span>'}
+              <span style="font-weight:700;font-size:13px">${esc(tr('live_preview', 'Live Preview'))}</span>
+              ${q.countdown !== null ? `<span class="badge b-danger tabular" id="qr-countdown-badge">${fmtCountdown(q.countdown)}</span>` : `<span class="badge b-neutral">${esc(tr('idle_word', 'Idle'))}</span>`}
             </div>
             ${q.countdown !== null ? `<div class="progress-track" style="margin:0"><div class="progress-fill" id="qr-countdown-bar" style="width:${(q.countdown / 120) * 100}%;background:var(--accent)"></div></div>` : ''}
             <div class="phone-screen">
               ${q.invoiceId
                 ? `<iframe id="qr-iframe" src="/api/v1/payment/qr-code/verify/${q.invoiceId}"></iframe>`
-                : `<div class="empty-state" style="color:#64748b">${ic('qr', 'ic-lg')}<span>Submit the form to preview live KHQR checkout card</span></div>`}
+                : `<div class="empty-state" style="color:#64748b">${ic('qr', 'ic-lg')}<span>${esc(tr('qr_empty_hint', 'Submit the form to preview live KHQR checkout card'))}</span></div>`}
             </div>
             ${q.invoiceId ? `
               <div class="row" style="gap:8px">
-                <a class="btn btn-sm" style="flex:1" href="/api/v1/payment/qr-code/verify/${q.invoiceId}" target="_blank" rel="noopener">${ic('ext', 'ic-sm')}New Tab</a>
-                <button class="btn btn-sm btn-primary" style="flex:1" data-action="qr-check">${ic('refresh', 'ic-sm')}Check Status</button>
+                <a class="btn btn-sm" style="flex:1" href="/api/v1/payment/qr-code/verify/${q.invoiceId}" target="_blank" rel="noopener">${ic('ext', 'ic-sm')}${esc(tr('new_tab', 'New Tab'))}</a>
+                <button class="btn btn-sm btn-primary" style="flex:1" data-action="qr-check">${ic('refresh', 'ic-sm')}${esc(tr('check_status', 'Check Status'))}</button>
               </div>` : ''}
           </div>
         </div>`;
@@ -2328,12 +2342,12 @@
       const origin = window.location.origin;
       const activeKeys = state.api_keys.filter(k => k.status === 'ACTIVE');
       const endpoints = [
-        { id: 'create', method: 'POST', path: '/api/v1/payment/create', desc: 'Create a KHQR payment invoice & start worker (supports optional callback_url).' },
-        { id: 'verify_json', method: 'GET', path: '/api/v1/payment/verify/{id}', desc: 'Fetch payment status, deeplinks, webhook_status & receipt JSON.' },
-        { id: 'verify_html', method: 'GET', path: '/api/v1/payment/qr-code/verify/{id}', desc: 'Embeddable live KHQR checkout card (HTML/iframe).' },
-        { id: 'download_qr', method: 'GET', path: '/api/v1/payment/qr-code/download/{id}', desc: 'Download pure PNG binary of the KHQR code.' },
+        { id: 'create', method: 'POST', path: '/api/v1/payment/create', desc: tr('ep_create_desc', 'Create a KHQR payment invoice & start worker (supports optional callback_url).') },
+        { id: 'verify_json', method: 'GET', path: '/api/v1/payment/verify/{id}', desc: tr('ep_verify_desc', 'Fetch payment status, deeplinks, webhook_status & receipt JSON.') },
+        { id: 'verify_html', method: 'GET', path: '/api/v1/payment/qr-code/verify/{id}', desc: tr('ep_html_desc', 'Embeddable live KHQR checkout card (HTML/iframe).') },
+        { id: 'download_qr', method: 'GET', path: '/api/v1/payment/qr-code/download/{id}', desc: tr('ep_download_desc', 'Download pure PNG binary of the KHQR code.') },
       ];
-      const langs = [['live', 'Live Test'], ['curl', 'cURL'], ['python', 'Python'], ['node', 'Node.js'], ['php', 'PHP'], ['react', 'React'], ['vue', 'Vue']];
+      const langs = [['live', tr('live_test_tab', 'Live Test')], ['curl', 'cURL'], ['python', 'Python'], ['node', 'Node.js'], ['php', 'PHP'], ['react', 'React'], ['vue', 'Vue']];
       const sample = d.langTab !== 'live' ? buildCodeSample(d.endpoint, d.langTab, d.apiKey, origin, d.invoiceId, d.payload) : '';
       const whPayload = buildWebhookPayload(d.webhookEvent || 'payment.success');
       const whReceiver = buildWebhookReceiverSample(d.webhookLang || 'node');
@@ -2343,12 +2357,12 @@
         <div class="card card-pad mb-16">
           <div class="row-between">
             <div class="row">
-              <span class="badge b-accent">Auth Header</span>
+              <span class="badge b-accent">${esc(tr('auth_header', 'Auth Header'))}</span>
               <span class="code-chip">X-API-Key: ${esc(d.apiKey ? d.apiKey.slice(0, 12) + '••••' : 'YOUR_API_KEY')}</span>
-              <button class="btn btn-sm btn-ghost" data-action="copy" data-val="X-API-Key: ${esc(d.apiKey || 'YOUR_API_KEY')}">${ic('copy', 'ic-sm')}Copy</button>
+              <button class="btn btn-sm btn-ghost" data-action="copy" data-val="X-API-Key: ${esc(d.apiKey || 'YOUR_API_KEY')}">${ic('copy', 'ic-sm')}${esc(tr('copy_btn', 'Copy'))}</button>
             </div>
             <select class="select select-sm" id="docs-apikey" style="width:210px">
-              <option value="">Select API Key...</option>
+              <option value="">${esc(tr('select_active_apikey', 'Select API Key...'))}</option>
               ${activeKeys.map(k => `<option value="${esc(k.key_value)}" ${d.apiKey === k.key_value ? 'selected' : ''}>${esc(k.name)}</option>`).join('')}
             </select>
           </div>
@@ -2364,22 +2378,22 @@
 
         <div class="card mb-20">
           <div class="tabs-bar">
-            ${langs.map(([id, lbl]) => `<button class="tab-btn ${d.langTab === id ? 'active' : ''}" data-action="docs-lang" data-val="${id}">${lbl}</button>`).join('')}
+            ${langs.map(([id, lbl]) => `<button class="tab-btn ${d.langTab === id ? 'active' : ''}" data-action="docs-lang" data-val="${id}">${esc(lbl)}</button>`).join('')}
           </div>
           <div class="card-pad">
             ${d.langTab === 'live' ? `
               ${d.endpoint === 'create' ? `
                 <div class="field">
-                  <label class="label">JSON Request Body</label>
+                  <label class="label">${esc(tr('json_request_body', 'JSON Request Body'))}</label>
                   <textarea class="textarea mono" id="docs-payload" rows="6">${esc(d.payload)}</textarea>
                 </div>
-                <button class="btn btn-primary" data-action="docs-run" ${d.testing ? 'disabled' : ''}>${d.testing ? ic('refresh', 'ic-sm spin') : ic('send', 'ic-sm')}Send POST Request</button>
+                <button class="btn btn-primary" data-action="docs-run" ${d.testing ? 'disabled' : ''}>${d.testing ? ic('refresh', 'ic-sm spin') : ic('send', 'ic-sm')}${esc(tr('send_post', 'Send POST Request'))}</button>
               ` : `
                 <div class="field" style="max-width:260px">
-                  <label class="label">Invoice ID</label>
+                  <label class="label">${esc(tr('invoice_id_label', 'Invoice ID'))}</label>
                   <input class="input mono" id="docs-inv" value="${esc(d.invoiceId)}" placeholder="12345">
                 </div>
-                <button class="btn btn-primary" data-action="docs-run" ${d.testing ? 'disabled' : ''}>${d.testing ? ic('refresh', 'ic-sm spin') : ic('bolt', 'ic-sm')}Execute GET Request</button>
+                <button class="btn btn-primary" data-action="docs-run" ${d.testing ? 'disabled' : ''}>${d.testing ? ic('refresh', 'ic-sm spin') : ic('bolt', 'ic-sm')}${esc(tr('execute_get', 'Execute GET Request'))}</button>
               `}
               ${d.result !== null ? `
                 <div class="mt-16">
@@ -2390,8 +2404,8 @@
                   ` : `
                     <div class="code-box">
                       <div class="code-box-head">
-                        <span>Response JSON ${d.resultMs !== null ? `&bull; <b style="color:#10b981">${d.resultMs} ms</b>` : ''}</span>
-                        <button class="btn btn-sm btn-ghost" style="color:#94a3b8" data-action="copy" data-val="${esc(JSON.stringify(d.result, null, 2))}">${ic('copy', 'ic-sm')}Copy</button>
+                        <span>${esc(tr('response_json', 'Response JSON'))} ${d.resultMs !== null ? `&bull; <b style="color:#10b981">${d.resultMs} ms</b>` : ''}</span>
+                        <button class="btn btn-sm btn-ghost" style="color:#94a3b8" data-action="copy" data-val="${esc(JSON.stringify(d.result, null, 2))}">${ic('copy', 'ic-sm')}${esc(tr('copy_btn', 'Copy'))}</button>
                       </div>
                       <pre>${esc(JSON.stringify(d.result, null, 2))}</pre>
                     </div>
@@ -2401,7 +2415,7 @@
               <div class="code-box">
                 <div class="code-box-head">
                   <span>${d.langTab.toUpperCase()}</span>
-                  <button class="btn btn-sm btn-ghost" style="color:#94a3b8" data-action="copy" data-val="${esc(sample)}">${ic('copy', 'ic-sm')}Copy Code</button>
+                  <button class="btn btn-sm btn-ghost" style="color:#94a3b8" data-action="copy" data-val="${esc(sample)}">${ic('copy', 'ic-sm')}${esc(tr('copy_code', 'Copy Code'))}</button>
                 </div>
                 <pre>${esc(sample)}</pre>
               </div>
@@ -2417,21 +2431,21 @@
           <div class="card-pad">
             <div class="grid grid-3 mb-16">
               <div class="alert-box">
-                <div style="font-weight:700;margin-bottom:4px">1. Configure URL</div>
-                <div class="hint">Set a default <b>Webhook URL</b> per merchant in <b>Merchants</b>, or pass <span class="mono">callback_url</span> in <span class="mono">POST /api/v1/payment/create</span> to override per order.</div>
+                <div style="font-weight:700;margin-bottom:4px">${esc(tr('wh_step1_title', '1. Configure URL'))}</div>
+                <div class="hint">${esc(tr('wh_step1_desc', 'Set a default Webhook URL per merchant, or pass callback_url in POST /api/v1/payment/create to override per order.'))}</div>
               </div>
               <div class="alert-box">
-                <div style="font-weight:700;margin-bottom:4px">2. Respond HTTP 2xx</div>
-                <div class="hint">Return any <span class="mono">200–299</span> status within <b>10 seconds</b>. Handle duplicate deliveries safely using <span class="mono">invoice_id</span> (idempotency).</div>
+                <div style="font-weight:700;margin-bottom:4px">${esc(tr('wh_step2_title', '2. Respond HTTP 2xx'))}</div>
+                <div class="hint">${esc(tr('wh_step2_desc', 'Return any 200–299 status within 10 seconds. Handle duplicates safely using invoice_id.'))}</div>
               </div>
               <div class="alert-box">
-                <div style="font-weight:700;margin-bottom:4px">3. Retries &amp; Tracking</div>
-                <div class="hint">Failed deliveries retry <b>3 times</b> (2s, 4s backoff). Final status (<span class="mono">DELIVERED</span> / <span class="mono">FAILED</span>) is saved in the Ledger.</div>
+                <div style="font-weight:700;margin-bottom:4px">${esc(tr('wh_step3_title', '3. Retries & Tracking'))}</div>
+                <div class="hint">${esc(tr('wh_step3_desc', 'Failed deliveries retry 3 times (2s, 4s backoff). Final status (DELIVERED / FAILED) is saved in the Ledger.'))}</div>
               </div>
             </div>
 
             <div class="row-between mb-16">
-              <div style="font-weight:700;font-size:13.5px">Sample Webhook Payload</div>
+              <div style="font-weight:700;font-size:13.5px">${esc(tr('sample_wh_payload', 'Sample Webhook Payload'))}</div>
               <div class="pills">
                 ${['payment.success', 'payment.expired', 'payment.failed', 'webhook.test_ping'].map(ev => `<button type="button" class="pill ${(d.webhookEvent || 'payment.success') === ev ? 'active' : ''}" data-action="docs-wh-event" data-val="${ev}">${ev}</button>`).join('')}
               </div>
@@ -2441,42 +2455,42 @@
               <div class="code-box">
                 <div class="code-box-head">
                   <span>JSON Body (${esc(d.webhookEvent || 'payment.success')})</span>
-                  <button type="button" class="btn btn-sm btn-ghost" style="color:#94a3b8" data-action="copy" data-val="${esc(whPayload)}">${ic('copy', 'ic-sm')}Copy JSON</button>
+                  <button type="button" class="btn btn-sm btn-ghost" style="color:#94a3b8" data-action="copy" data-val="${esc(whPayload)}">${ic('copy', 'ic-sm')}${esc(tr('copy_json', 'Copy JSON'))}</button>
                 </div>
                 <pre>${esc(whPayload)}</pre>
               </div>
               <div class="code-box">
                 <div class="code-box-head">
-                  <span>HTTP Headers Sent</span>
-                  <button type="button" class="btn btn-sm btn-ghost" style="color:#94a3b8" data-action="copy" data-val="${esc(whHeaders)}">${ic('copy', 'ic-sm')}Copy</button>
+                  <span>${esc(tr('http_headers_sent', 'HTTP Headers Sent'))}</span>
+                  <button type="button" class="btn btn-sm btn-ghost" style="color:#94a3b8" data-action="copy" data-val="${esc(whHeaders)}">${ic('copy', 'ic-sm')}${esc(tr('copy_btn', 'Copy'))}</button>
                 </div>
                 <pre>${esc(whHeaders)}</pre>
                 <div style="padding:10px 14px;border-top:1px solid rgba(255,255,255,0.08);font-size:12px;color:#94a3b8">
-                  <div style="margin-bottom:4px"><b style="color:#e2e8f0">Events:</b></div>
-                  <div><span class="badge b-success" style="margin:2px 4px 2px 0">payment.success</span> Payment approved &amp; receipt captured</div>
-                  <div><span class="badge b-neutral" style="margin:2px 4px 2px 0">payment.expired</span> Countdown expired without payment</div>
-                  <div><span class="badge b-danger" style="margin:2px 4px 2px 0">payment.failed</span> Worker error or invalid link</div>
-                  <div><span class="badge b-purple" style="margin:2px 4px 2px 0">webhook.test_ping</span> Manual test ping from Admin UI</div>
+                  <div style="margin-bottom:4px"><b style="color:#e2e8f0">${esc(tr('events_label', 'Events'))}:</b></div>
+                  <div><span class="badge b-success" style="margin:2px 4px 2px 0">payment.success</span> ${esc(tr('ev_success_desc', 'Payment approved & receipt captured'))}</div>
+                  <div><span class="badge b-neutral" style="margin:2px 4px 2px 0">payment.expired</span> ${esc(tr('ev_expired_desc', 'Countdown expired without payment'))}</div>
+                  <div><span class="badge b-danger" style="margin:2px 4px 2px 0">payment.failed</span> ${esc(tr('ev_failed_desc', 'Worker error or invalid link'))}</div>
+                  <div><span class="badge b-purple" style="margin:2px 4px 2px 0">webhook.test_ping</span> ${esc(tr('ev_ping_desc', 'Manual test ping from Admin UI'))}</div>
                 </div>
               </div>
             </div>
 
             <div class="field mb-16">
-              <label class="label">Live Test Webhook Ping</label>
+              <label class="label">${esc(tr('live_test_wh_ping', 'Live Test Webhook Ping'))}</label>
               <div class="input-group">
                 <input class="input mono" id="docs-wh-url" value="${esc(d.webhookTestUrl || '')}" placeholder="https://webhook.site/your-unique-id">
-                <button type="button" class="btn btn-primary" data-action="docs-wh-ping" ${d.webhookTesting ? 'disabled' : ''}>${d.webhookTesting ? ic('refresh', 'ic-sm spin') : ic('send', 'ic-sm')}Send Test Ping</button>
+                <button type="button" class="btn btn-primary" data-action="docs-wh-ping" ${d.webhookTesting ? 'disabled' : ''}>${d.webhookTesting ? ic('refresh', 'ic-sm spin') : ic('send', 'ic-sm')}${esc(tr('send_test_ping', 'Send Test Ping'))}</button>
               </div>
               ${d.webhookTestRes ? `
                 <div class="code-box mt-12">
                   <div class="code-box-head">
-                    <span>Webhook Ping Result &bull; ${d.webhookTestRes.success ? '<b style="color:#10b981">DELIVERED</b>' : '<b style="color:#ef4444">FAILED</b>'} (HTTP ${esc(d.webhookTestRes.status_code ?? 0)})</span>
+                    <span>${esc(tr('wh_ping_result', 'Webhook Ping Result'))} &bull; ${d.webhookTestRes.success ? '<b style="color:#10b981">DELIVERED</b>' : '<b style="color:#ef4444">FAILED</b>'} (HTTP ${esc(d.webhookTestRes.status_code ?? 0)})</span>
                   </div>
                   <pre>${esc(JSON.stringify(d.webhookTestRes, null, 2))}</pre>
                 </div>` : ''}
             </div>
 
-            <div style="font-weight:700;font-size:13.5px;margin-bottom:8px">Receiver Handler Code Examples</div>
+            <div style="font-weight:700;font-size:13.5px;margin-bottom:8px">${esc(tr('receiver_examples', 'Receiver Handler Code Examples'))}</div>
             <div class="card" style="background:transparent">
               <div class="tabs-bar">
                 ${[['node', 'Node.js (Express)'], ['python', 'Python (FastAPI)'], ['php', 'PHP'], ['curl', 'cURL Test']].map(([id, lbl]) => `<button type="button" class="tab-btn ${(d.webhookLang || 'node') === id ? 'active' : ''}" data-action="docs-wh-lang" data-val="${id}">${lbl}</button>`).join('')}
@@ -2484,7 +2498,7 @@
               <div class="code-box" style="border:none;border-radius:0">
                 <div class="code-box-head">
                   <span>${esc((d.webhookLang || 'node').toUpperCase())}</span>
-                  <button type="button" class="btn btn-sm btn-ghost" style="color:#94a3b8" data-action="copy" data-val="${esc(whReceiver)}">${ic('copy', 'ic-sm')}Copy Code</button>
+                  <button type="button" class="btn btn-sm btn-ghost" style="color:#94a3b8" data-action="copy" data-val="${esc(whReceiver)}">${ic('copy', 'ic-sm')}${esc(tr('copy_code', 'Copy Code'))}</button>
                 </div>
                 <pre>${esc(whReceiver)}</pre>
               </div>
@@ -2500,9 +2514,9 @@
       return `
         <div class="card mb-16">
           <div class="tabs-bar">
-            <button class="tab-btn ${tab === 'telegram' ? 'active' : ''}" data-action="settings-tab" data-val="telegram">${ic('send', 'ic-sm')}Telegram Bot</button>
-            <button class="tab-btn ${tab === 'apikeys' ? 'active' : ''}" data-action="settings-tab" data-val="apikeys">${ic('key', 'ic-sm')}API Keys <span class="badge b-neutral">${state.api_keys.length}</span></button>
-            <button class="tab-btn ${tab === 'cors' ? 'active' : ''}" data-action="settings-tab" data-val="cors">${ic('globe', 'ic-sm')}CORS &amp; System</button>
+            <button class="tab-btn ${tab === 'telegram' ? 'active' : ''}" data-action="settings-tab" data-val="telegram">${ic('send', 'ic-sm')}${esc(tr('tab_telegram', 'Telegram Bot'))}</button>
+            <button class="tab-btn ${tab === 'apikeys' ? 'active' : ''}" data-action="settings-tab" data-val="apikeys">${ic('key', 'ic-sm')}${esc(tr('tab_apikeys', 'API Keys'))} <span class="badge b-neutral">${state.api_keys.length}</span></button>
+            <button class="tab-btn ${tab === 'cors' ? 'active' : ''}" data-action="settings-tab" data-val="cors">${ic('globe', 'ic-sm')}${esc(tr('tab_cors_system', 'CORS & System'))}</button>
             <button class="tab-btn ${tab === 'security' ? 'active' : ''}" data-action="settings-tab" data-val="security">${ic('shield', 'ic-sm')}${esc(tr('banned_ips', 'Banned IPs'))} <span class="badge b-danger">${state.banned_ips.length}</span></button>
           </div>
           <div class="card-pad">
@@ -2510,37 +2524,37 @@
               <div class="row-between mb-16">
                 <div>
                   <h3 class="card-title">${ic('send', 'ic-sm')}${esc(tr('telegram_alert_title', 'Telegram Notification Alerts'))}</h3>
-                  <div class="hint">Instant payment alerts directly to your Telegram groups or DM.</div>
+                  <div class="hint">${esc(tr('tg_subtitle', 'Instant payment alerts directly to your Telegram groups or DM.'))}</div>
                 </div>
                 <label class="switch">
                   <input type="checkbox" id="tg-enabled" ${s.telegram_enabled ? 'checked' : ''}>
                   <span class="switch-track"></span>
-                  <span>${s.telegram_enabled ? 'Enabled' : 'Disabled'}</span>
+                  <span>${esc(s.telegram_enabled ? tr('enabled_word', 'Enabled') : tr('disabled_word', 'Disabled'))}</span>
                 </label>
               </div>
               <div class="field">
                 <label class="label">${esc(tr('telegram_bot_token', 'Bot Token (@BotFather)'))}</label>
                 <div class="input-group">
                   <input class="input mono" type="password" id="tg-token" value="${esc(s.telegram_bot_token || '')}" placeholder="123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ">
-                  <button class="btn btn-primary" data-action="tg-fetch">${ic('search', 'ic-sm')}Fetch Chats</button>
+                  <button class="btn btn-primary" data-action="tg-fetch">${ic('search', 'ic-sm')}${esc(tr('fetch_chats_btn', 'Fetch Chats'))}</button>
                 </div>
               </div>
               ${state.botProfile ? `
                 <div class="alert-box success mb-16">
                   <div class="row-between">
-                    <span>Connected Bot: <b>${esc(state.botProfile.first_name)}</b> (<span class="mono">@${esc(state.botProfile.username)}</span>)</span>
+                    <span>${esc(tr('connected_bot', 'Connected Bot'))}: <b>${esc(state.botProfile.first_name)}</b> (<span class="mono">@${esc(state.botProfile.username)}</span>)</span>
                     <div class="row">
-                      <a class="btn btn-sm btn-success" href="https://t.me/${esc(state.botProfile.username)}?startgroup=true" target="_blank" rel="noopener">${ic('plus', 'ic-sm')}Add to Group</a>
-                      <a class="btn btn-sm" href="https://t.me/${esc(state.botProfile.username)}?start=connect" target="_blank" rel="noopener">${ic('ext', 'ic-sm')}Open DM</a>
+                      <a class="btn btn-sm btn-success" href="https://t.me/${esc(state.botProfile.username)}?startgroup=true" target="_blank" rel="noopener">${ic('plus', 'ic-sm')}${esc(tr('telegram_add_to_group', 'Add to Group'))}</a>
+                      <a class="btn btn-sm" href="https://t.me/${esc(state.botProfile.username)}?start=connect" target="_blank" rel="noopener">${ic('ext', 'ic-sm')}${esc(tr('telegram_open_dm', 'Open DM'))}</a>
                     </div>
                   </div>
                 </div>` : ''}
               <div class="field">
                 <div class="row-between">
-                  <label class="label">Chat Connection Method</label>
+                  <label class="label">${esc(tr('telegram_connect_mode', 'Chat Connection Method'))}</label>
                   <div class="pills">
-                    <button class="pill ${state.tgMode === 'auto' ? 'active' : ''}" data-action="tg-mode" data-val="auto">Auto-Detect</button>
-                    <button class="pill ${state.tgMode === 'manual' ? 'active' : ''}" data-action="tg-mode" data-val="manual">Manual ID</button>
+                    <button class="pill ${state.tgMode === 'auto' ? 'active' : ''}" data-action="tg-mode" data-val="auto">${esc(tr('telegram_auto_mode', 'Auto-Detect'))}</button>
+                    <button class="pill ${state.tgMode === 'manual' ? 'active' : ''}" data-action="tg-mode" data-val="manual">${esc(tr('telegram_manual_mode', 'Manual ID'))}</button>
                   </div>
                 </div>
               </div>
@@ -2553,18 +2567,18 @@
                         <div class="hint mono">${esc(c.chat_id)}</div>
                       </div>
                       ${s.telegram_chat_id === c.chat_id
-                        ? `<span class="badge b-success">${ic('check', 'ic-sm')}Connected</span>`
-                        : `<button class="btn btn-sm btn-primary" data-action="tg-select-chat" data-id="${esc(c.chat_id)}">Connect</button>`}
-                    </div>`).join('') : `<div class="alert-box">No chats detected yet. Add your bot to a group or send /start, then click <b>Fetch Chats</b>.</div>`}
+                        ? `<span class="badge b-success">${ic('check', 'ic-sm')}${esc(tr('telegram_connected_chat', 'Connected'))}</span>`
+                        : `<button class="btn btn-sm btn-primary" data-action="tg-select-chat" data-id="${esc(c.chat_id)}">${esc(tr('telegram_select_chat', 'Connect'))}</button>`}
+                    </div>`).join('') : `<div class="alert-box">${esc(tr('telegram_no_chats_found', 'No chats detected yet.'))}</div>`}
                 </div>` : `
                 <div class="field">
-                  <label class="label">Telegram Chat / Group ID</label>
+                  <label class="label">${esc(tr('telegram_chat_id', 'Telegram Chat / Group ID'))}</label>
                   <input class="input mono" id="tg-chat-id" value="${esc(s.telegram_chat_id || '')}" placeholder="-1001234567890">
                 </div>`}
-              ${s.telegram_chat_id ? `<div class="mb-16"><span class="badge b-accent mono">Target Chat ID: ${esc(s.telegram_chat_id)}</span></div>` : ''}
+              ${s.telegram_chat_id ? `<div class="mb-16"><span class="badge b-accent mono">${esc(tr('target_chat_id', 'Target Chat ID'))}: ${esc(s.telegram_chat_id)}</span></div>` : ''}
               <div class="row mb-16" style="gap:20px">
-                <label class="switch"><input type="checkbox" id="tg-notify-success" ${s.telegram_notify_success ? 'checked' : ''}><span class="switch-track"></span><span>Notify on Payment Verified</span></label>
-                <label class="switch"><input type="checkbox" id="tg-notify-create" ${s.telegram_notify_create ? 'checked' : ''}><span class="switch-track"></span><span>Notify on Invoice Created</span></label>
+                <label class="switch"><input type="checkbox" id="tg-notify-success" ${s.telegram_notify_success ? 'checked' : ''}><span class="switch-track"></span><span>${esc(tr('telegram_notify_success_label', 'Notify on Payment Verified'))}</span></label>
+                <label class="switch"><input type="checkbox" id="tg-notify-create" ${s.telegram_notify_create ? 'checked' : ''}><span class="switch-track"></span><span>${esc(tr('telegram_notify_create_label', 'Notify on Invoice Created'))}</span></label>
               </div>
               <div class="row">
                 <button class="btn btn-primary" data-action="save-settings">${ic('check', 'ic-sm')}${esc(tr('save_settings', 'Save Settings'))}</button>
@@ -2574,13 +2588,13 @@
               <div class="row-between mb-16">
                 <div>
                   <h3 class="card-title">${ic('key', 'ic-sm')}${esc(tr('api_keys_list', 'API Keys'))}</h3>
-                  <div class="hint">Keys are cached in memory for sub-millisecond verification.</div>
+                  <div class="hint">${esc(tr('apikeys_subtitle', 'Keys are cached in memory for sub-millisecond verification.'))}</div>
                 </div>
                 <button class="btn btn-primary btn-sm" data-action="open-apikey">${ic('plus', 'ic-sm')}${esc(tr('add_api_key', 'Add API Key'))}</button>
               </div>
               <div class="table-wrap">
                 <table>
-                  <thead><tr><th>Name</th><th>Description</th><th>Token</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
+                  <thead><tr><th>${esc(tr('name', 'Name'))}</th><th>${esc(tr('description', 'Description'))}</th><th>${esc(tr('token_col', 'Token'))}</th><th>${esc(tr('status', 'Status'))}</th><th style="text-align:right">${esc(tr('actions_col', 'Actions'))}</th></tr></thead>
                   <tbody>
                     ${state.api_keys.length ? state.api_keys.map(k => {
                       const shown = !!state.visibleTokens[k.id];
@@ -2596,20 +2610,20 @@
                         <td>${statusBadge(k.status)}</td>
                         <td style="text-align:right">
                           <div class="row" style="justify-content:flex-end;gap:4px">
-                            <button class="btn btn-sm" data-action="edit-apikey" data-id="${esc(k.id)}">${ic('edit', 'ic-sm')}Edit</button>
+                            <button class="btn btn-sm" data-action="edit-apikey" data-id="${esc(k.id)}">${ic('edit', 'ic-sm')}${esc(tr('edit', 'Edit'))}</button>
                             <button class="btn btn-sm btn-danger" data-action="delete-apikey" data-id="${esc(k.id)}">${ic('trash', 'ic-sm')}</button>
                           </div>
                         </td>
                       </tr>`;
-                    }).join('') : `<tr><td colspan="5"><div class="empty-state">No API keys created yet.</div></td></tr>`}
+                    }).join('') : `<tr><td colspan="5"><div class="empty-state">${esc(tr('no_apikeys', 'No API keys created yet.'))}</div></td></tr>`}
                   </tbody>
                 </table>
               </div>
             ` : tab === 'cors' ? `
               <div class="grid grid-3 mb-20">
-                <div class="card card-pad" style="background:var(--surface-2)"><div class="hint">Database Size</div><b class="tabular" style="font-size:22px">${fmtBytes(s.db_size_bytes)}</b></div>
-                <div class="card card-pad" style="background:var(--surface-2)"><div class="hint">UI Version</div><b style="font-size:22px;color:var(--accent)">v1 Fast</b></div>
-                <div class="card card-pad" style="background:var(--surface-2)"><div class="hint">SQLite WAL &amp; GZip</div><b style="font-size:22px;color:var(--success)">Enabled</b></div>
+                <div class="card card-pad" style="background:var(--surface-2)"><div class="hint">${esc(tr('db_storage_size', 'Database Size'))}</div><b class="tabular" style="font-size:22px">${fmtBytes(s.db_size_bytes)}</b></div>
+                <div class="card card-pad" style="background:var(--surface-2)"><div class="hint">${esc(tr('ui_version_label', 'UI Version'))}</div><b style="font-size:22px;color:var(--accent)">v1 Fast</b></div>
+                <div class="card card-pad" style="background:var(--surface-2)"><div class="hint">${esc(tr('sqlite_wal_label', 'SQLite WAL & GZip'))}</div><b style="font-size:22px;color:var(--success)">${esc(tr('enabled_word', 'Enabled'))}</b></div>
               </div>
 
               <div class="card card-pad mb-20" style="background:var(--surface-2)">
@@ -2621,7 +2635,7 @@
                     <div>
                       <h3 class="card-title">${ic('refresh', u.checking || u.updating ? 'ic-sm spin' : 'ic-sm')}${esc(tr('software_updates', 'Software Updates'))}</h3>
                       <div class="hint mono" style="margin-top:3px">
-                        ${inf ? `${esc(inf.current_version)} &bull; ${esc(inf.current_commit)} &bull; ${esc(inf.branch)} &bull; ${esc(inf.runtime)}` : 'Click Check for Update to inspect latest version'}
+                        ${inf ? `${esc(inf.current_version)} &bull; ${esc(inf.current_commit)} &bull; ${esc(inf.branch)} &bull; ${esc(inf.runtime)}` : esc(tr('click_check_update', 'Click Check for Update to inspect latest version'))}
                       </div>
                     </div>
                     <div class="row">
@@ -2643,8 +2657,8 @@
                   ${inf?.has_update && inf.commits?.length ? `
                     <div style="margin-bottom:12px">
                       <div class="row-between" style="margin-bottom:8px">
-                        <span style="font-size:12.5px;font-weight:700">New Changes (${esc(inf.current_commit)} &rarr; ${esc(inf.remote_commit)})</span>
-                        <a class="hint" href="${esc(inf.repo_url)}" target="_blank" rel="noopener">View on GitHub</a>
+                        <span style="font-size:12.5px;font-weight:700">${esc(tr('new_changes', 'New Changes'))} (${esc(inf.current_commit)} &rarr; ${esc(inf.remote_commit)})</span>
+                        <a class="hint" href="${esc(inf.repo_url)}" target="_blank" rel="noopener">${esc(tr('view_github', 'View on GitHub'))}</a>
                       </div>
                       <div style="display:flex;flex-direction:column;gap:6px;max-height:190px;overflow-y:auto">
                         ${inf.commits.map(c => `
@@ -2656,14 +2670,14 @@
                       ${!inf.can_auto_update ? `
                         <div class="alert-box info mt-12">
                           <div class="row-between">
-                            <span>Running in <b>${esc(inf.runtime)}</b> mode — run on your VPS host: <code class="code-chip">sudo khqr 9</code></span>
-                            <button type="button" class="btn btn-sm" data-action="copy" data-val="sudo khqr 9">${ic('copy', 'ic-sm')}Copy</button>
+                            <span>${esc(tr('docker_update_note', 'Running in {mode} mode — run on your VPS host:').replace('{mode}', inf.runtime))} <code class="code-chip">sudo khqr 9</code></span>
+                            <button type="button" class="btn btn-sm" data-action="copy" data-val="sudo khqr 9">${ic('copy', 'ic-sm')}${esc(tr('copy_btn', 'Copy'))}</button>
                           </div>
                         </div>` : ''}
                     </div>` : ''}
                   ${u.logs ? `
                     <div class="code-box">
-                      <div class="code-box-head"><span>Update Log</span></div>
+                      <div class="code-box-head"><span>${esc(tr('update_log', 'Update Log'))}</span></div>
                       <pre>${esc(Array.isArray(u.logs) ? u.logs.join('\n') : String(u.logs))}</pre>
                     </div>` : ''}`;
                 })()}
@@ -2677,33 +2691,33 @@
               </div>
               ${s.cors_origins !== '*' ? `
                 <div class="field">
-                  <label class="label">Allowed Origins (one per line)</label>
+                  <label class="label">${esc(tr('allowed_origins_list', 'Allowed Origins (one per line)'))}</label>
                   <textarea class="textarea mono" id="cors-list" placeholder="https://example.com">${esc(s.cors_origins || '')}</textarea>
                 </div>` : ''}
               <button class="btn btn-primary" data-action="save-settings">${ic('check', 'ic-sm')}${esc(tr('save_settings', 'Save Settings'))}</button>
             ` : `
               <div class="row-between mb-16">
                 <div>
-                  <h3 class="card-title">${ic('shield', 'ic-sm')}Banned IP Addresses</h3>
-                  <div class="hint">Blocked instantaneously at middleware level via in-memory cache.</div>
+                  <h3 class="card-title">${ic('shield', 'ic-sm')}${esc(tr('banned_ips_title', 'Banned IP Addresses'))}</h3>
+                  <div class="hint">${esc(tr('banned_ips_subtitle', 'Blocked instantaneously at middleware level via in-memory cache.'))}</div>
                 </div>
               </div>
               <form id="ban-ip-form" class="row mb-16">
                 <input class="input mono" id="ban-ip-input" placeholder="e.g. 203.0.113.10" style="max-width:220px" required>
-                <input class="input" id="ban-reason-input" placeholder="Reason (optional)" style="flex:1;min-width:180px">
-                <button type="submit" class="btn btn-danger">${ic('ban', 'ic-sm')}Ban IP</button>
+                <input class="input" id="ban-reason-input" placeholder="${esc(tr('reason_placeholder', 'Reason (optional)'))}" style="flex:1;min-width:180px">
+                <button type="submit" class="btn btn-danger">${ic('ban', 'ic-sm')}${esc(tr('ban_ip', 'Ban IP'))}</button>
               </form>
               <div class="table-wrap">
                 <table>
-                  <thead><tr><th>IP Address</th><th>Reason</th><th>Banned At</th><th style="text-align:right">Action</th></tr></thead>
+                  <thead><tr><th>${esc(tr('ip_address', 'IP Address'))}</th><th>${esc(tr('reason_col', 'Reason'))}</th><th>${esc(tr('banned_at_col', 'Banned At'))}</th><th style="text-align:right">${esc(tr('action', 'Action'))}</th></tr></thead>
                   <tbody>
                     ${state.banned_ips.length ? state.banned_ips.map(b => `
                       <tr>
                         <td><span class="code-chip">${esc(b.ip_address)}</span></td>
                         <td class="hint">${esc(b.reason || '—')}</td>
                         <td class="hint tabular">${fmtDate(b.created_at)}</td>
-                        <td style="text-align:right"><button class="btn btn-sm btn-success" data-action="unban-ip" data-id="${b.id}" data-ip="${esc(b.ip_address)}">Unban</button></td>
-                      </tr>`).join('') : `<tr><td colspan="4"><div class="empty-state">${ic('shield', 'ic-lg')}<span>No banned IPs — all clear!</span></div></td></tr>`}
+                        <td style="text-align:right"><button class="btn btn-sm btn-success" data-action="unban-ip" data-id="${b.id}" data-ip="${esc(b.ip_address)}">${esc(tr('unban', 'Unban'))}</button></td>
+                      </tr>`).join('') : `<tr><td colspan="4"><div class="empty-state">${ic('shield', 'ic-lg')}<span>${esc(tr('no_banned_ips', 'No banned IPs — all clear!'))}</span></div></td></tr>`}
                   </tbody>
                 </table>
               </div>
@@ -2741,9 +2755,9 @@
       return `
         <div class="grid grid-4 mb-16">
           <div class="card kpi-card" style="--kpi-c:#6366f1"><div class="kpi-label">${esc(tr('total_requests', 'Total Requests'))}</div><div class="kpi-val tabular">${fmtNum(sum.total_requests)}</div></div>
-          <div class="card kpi-card" style="--kpi-c:#a855f7"><div class="kpi-label">${esc(tr('top_token', 'Top Token'))}</div><div class="kpi-val truncate" style="font-size:20px">${esc(topTok ? topTok.token_name : '—')}</div><div class="hint tabular">${topTok ? fmtNum(topTok.count) + ' hits' : ''}</div></div>
+          <div class="card kpi-card" style="--kpi-c:#a855f7"><div class="kpi-label">${esc(tr('top_token', 'Top Token'))}</div><div class="kpi-val truncate" style="font-size:20px">${esc(topTok ? topTok.token_name : '—')}</div><div class="hint tabular">${topTok ? fmtNum(topTok.count) + ' ' + esc(tr('hits_word', 'hits')) : ''}</div></div>
           <div class="card kpi-card" style="--kpi-c:#3b82f6"><div class="kpi-label">${esc(tr('total_ips', 'Unique IPs'))}</div><div class="kpi-val tabular">${fmtNum(sum.total_ips)}</div></div>
-          <div class="card kpi-card" style="--kpi-c:#10b981"><div class="kpi-label">${esc(tr('top_country', 'Top Country'))}</div><div class="kpi-val truncate" style="font-size:20px">${esc(topCtry ? topCtry.country : '—')}</div><div class="hint tabular">${topCtry ? fmtNum(topCtry.count) + ' hits' : ''}</div></div>
+          <div class="card kpi-card" style="--kpi-c:#10b981"><div class="kpi-label">${esc(tr('top_country', 'Top Country'))}</div><div class="kpi-val truncate" style="font-size:20px">${esc(topCtry ? topCtry.country : '—')}</div><div class="hint tabular">${topCtry ? fmtNum(topCtry.count) + ' ' + esc(tr('hits_word', 'hits')) : ''}</div></div>
         </div>
 
         <div class="card card-pad mb-16">
@@ -2753,17 +2767,17 @@
               <input class="input" id="logs-search" value="${esc(f.search)}" placeholder="${esc(tr('search_logs', 'Search endpoint, token, IP...'))}">
             </div>
             <select class="select" id="logs-method" style="width:120px">
-              ${['ALL', 'GET', 'POST', 'PUT', 'DELETE'].map(m => `<option value="${m}" ${f.method === m ? 'selected' : ''}>${m}</option>`).join('')}
+              ${['ALL', 'GET', 'POST', 'PUT', 'DELETE'].map(m => `<option value="${m}" ${f.method === m ? 'selected' : ''}>${esc(m === 'ALL' ? tr('all_word', 'ALL') : m)}</option>`).join('')}
             </select>
             <select class="select" id="logs-country" style="width:160px">
-              <option value="ALL">All Countries</option>
+              <option value="ALL">${esc(tr('all_countries', 'All Countries'))}</option>
               ${(a.available_countries || []).map(c => `<option value="${esc(c)}" ${f.country === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
             </select>
-            <input class="input" id="logs-start" type="date" value="${esc(f.start_date)}" style="width:150px">
-            <input class="input" id="logs-end" type="date" value="${esc(f.end_date)}" style="width:150px">
+            <input class="input" id="logs-start" type="date" value="${esc(f.start_date)}" style="width:150px" title="${esc(tr('filter_start', 'Start date'))}">
+            <input class="input" id="logs-end" type="date" value="${esc(f.end_date)}" style="width:150px" title="${esc(tr('filter_end', 'End date'))}">
             <button class="btn btn-primary" data-action="apply-logs">${esc(tr('apply_filters', 'Apply'))}</button>
             <button class="btn" data-action="clear-logs">${esc(tr('clear_filters', 'Clear'))}</button>
-            <button class="btn btn-danger" data-action="purge-logs">${ic('trash', 'ic-sm')}Clear All</button>
+            <button class="btn btn-danger" data-action="purge-logs">${ic('trash', 'ic-sm')}${esc(tr('clear_all_data', 'Clear All'))}</button>
           </div>
         </div>
 
@@ -2780,7 +2794,7 @@
           </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Timestamp</th><th>Method</th><th>Endpoint</th><th>Token</th><th>IP</th><th>Country</th><th style="text-align:right">Action</th></tr></thead>
+              <thead><tr><th>${esc(tr('timestamp_col', 'Timestamp'))}</th><th>${esc(tr('method', 'Method'))}</th><th>${esc(tr('endpoint', 'Endpoint'))}</th><th>${esc(tr('token_col', 'Token'))}</th><th>${esc(tr('ip_address', 'IP'))}</th><th>${esc(tr('country', 'Country'))}</th><th style="text-align:right">${esc(tr('action', 'Action'))}</th></tr></thead>
               <tbody>
                 ${slice.length ? slice.map(l => `
                   <tr>
@@ -2790,16 +2804,16 @@
                     <td>${l.token_name ? `<span class="badge b-purple">${esc(l.token_name)}</span>` : '<span class="hint">—</span>'}</td>
                     <td class="mono" style="font-size:12.5px">${esc(l.ip_address)}</td>
                     <td>${esc(l.country || 'Unknown')}</td>
-                    <td style="text-align:right"><button class="btn btn-sm btn-danger" data-action="ban-ip-row" data-ip="${esc(l.ip_address)}">${ic('ban', 'ic-sm')}Ban</button></td>
-                  </tr>`).join('') : `<tr><td colspan="7"><div class="empty-state">No traffic logs found.</div></td></tr>`}
+                    <td style="text-align:right"><button class="btn btn-sm btn-danger" data-action="ban-ip-row" data-ip="${esc(l.ip_address)}">${ic('ban', 'ic-sm')}${esc(tr('ban_btn', 'Ban'))}</button></td>
+                  </tr>`).join('') : `<tr><td colspan="7"><div class="empty-state">${esc(tr('no_traffic_logs', 'No traffic logs found.'))}</div></td></tr>`}
               </tbody>
             </table>
           </div>
           <div class="pagination">
-            <span class="tabular">Showing <b>${slice.length}</b> of <b>${logs.length}</b> logs &bull; Page ${state.analyticsPage}/${totalPages}</span>
+            <span class="tabular">${esc(tr('showing', 'Showing'))} <b>${slice.length}</b> ${esc(tr('of_word', 'of'))} <b>${logs.length}</b> ${esc(tr('logs_word', 'logs'))} &bull; ${esc(tr('page_word', 'Page'))} ${state.analyticsPage}/${totalPages}</span>
             <div class="row">
-              <button class="btn btn-sm" data-action="logs-prev" ${state.analyticsPage <= 1 ? 'disabled' : ''}>Prev</button>
-              <button class="btn btn-sm" data-action="logs-next" ${state.analyticsPage >= totalPages ? 'disabled' : ''}>Next</button>
+              <button class="btn btn-sm" data-action="logs-prev" ${state.analyticsPage <= 1 ? 'disabled' : ''}>${esc(tr('prev_btn', 'Prev'))}</button>
+              <button class="btn btn-sm" data-action="logs-next" ${state.analyticsPage >= totalPages ? 'disabled' : ''}>${esc(tr('next_btn', 'Next'))}</button>
             </div>
           </div>
         </div>`;
@@ -2822,7 +2836,7 @@
               <div class="modal-head"><h3 class="modal-title">${esc(c.title)}</h3><button type="button" class="btn btn-ghost btn-icon-sm" data-action="close-confirm">${ic('x', 'ic-sm')}</button></div>
               <div class="modal-body" style="color:var(--text-2)">${esc(c.message)}</div>
               <div class="modal-foot">
-                <button type="button" class="btn" data-action="close-confirm">Cancel</button>
+                <button type="button" class="btn" data-action="close-confirm">${esc(tr('cancel', 'Cancel'))}</button>
                 <button type="button" class="btn ${c.danger ? 'btn-danger' : 'btn-primary'}" data-action="exec-confirm">${esc(c.okText)}</button>
               </div>
             </div>
@@ -2832,22 +2846,22 @@
 
       if (state.cmdOpen) {
         const cmds = [
-          { label: 'Go to Dashboard', kbd: '1', action: () => switchView('dashboard'), icon: 'dashboard' },
-          { label: 'Go to Ledger (Transactions)', kbd: '2', action: () => switchView('ledger'), icon: 'ledger' },
-          { label: 'Go to Merchants', kbd: '3', action: () => switchView('merchants'), icon: 'merchants' },
-          { label: 'Go to Test QR Simulator', kbd: '4', action: () => switchView('create_qr'), icon: 'qr' },
-          { label: 'Go to API Docs & Tester', kbd: '5', action: () => switchView('api_docs'), icon: 'api' },
-          { label: 'Go to Settings', kbd: '6', action: () => switchView('settings'), icon: 'settings' },
-          { label: 'Go to Traffic Logs', kbd: '7', action: () => switchView('logs'), icon: 'logs' },
-          { label: 'Add New Merchant', action: () => { state.cmdOpen = false; openMerchantModal(null); }, icon: 'plus' },
-          { label: 'Toggle Dark / Light Theme', action: () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; applyThemeAndColor(); state.cmdOpen = false; render(); }, icon: 'sparkle' },
+          { label: tr('cmd_go_dashboard', 'Go to Dashboard'), kbd: '1', action: () => switchView('dashboard'), icon: 'dashboard' },
+          { label: tr('cmd_go_ledger', 'Go to Ledger (Transactions)'), kbd: '2', action: () => switchView('ledger'), icon: 'ledger' },
+          { label: tr('cmd_go_merchants', 'Go to Merchants'), kbd: '3', action: () => switchView('merchants'), icon: 'merchants' },
+          { label: tr('cmd_go_qr', 'Go to Test QR Simulator'), kbd: '4', action: () => switchView('create_qr'), icon: 'qr' },
+          { label: tr('cmd_go_docs', 'Go to API Docs & Tester'), kbd: '5', action: () => switchView('api_docs'), icon: 'api' },
+          { label: tr('cmd_go_settings', 'Go to Settings'), kbd: '6', action: () => switchView('settings'), icon: 'settings' },
+          { label: tr('cmd_go_logs', 'Go to Traffic Logs'), kbd: '7', action: () => switchView('logs'), icon: 'logs' },
+          { label: tr('cmd_add_merchant', 'Add New Merchant'), action: () => { state.cmdOpen = false; openMerchantModal(null); }, icon: 'plus' },
+          { label: tr('cmd_toggle_theme', 'Toggle Dark / Light Theme'), action: () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; applyThemeAndColor(); state.cmdOpen = false; render(); }, icon: 'sparkle' },
           { label: 'Language: English (EN)', action: () => { state.cmdOpen = false; loadLang('en'); }, icon: 'globe' },
           { label: 'Language: ខ្មែរ (KM)', action: () => { state.cmdOpen = false; loadLang('km'); }, icon: 'globe' },
           { label: 'Language: 中文 (ZH)', action: () => { state.cmdOpen = false; loadLang('zh'); }, icon: 'globe' },
           { label: 'Language: Tiếng Việt (VI)', action: () => { state.cmdOpen = false; loadLang('vi'); }, icon: 'globe' },
           { label: 'Language: ລາວ (LO)', action: () => { state.cmdOpen = false; loadLang('lo'); }, icon: 'globe' },
-          { label: 'Check for Updates', action: () => { state.cmdOpen = false; state.settingsTab = 'cors'; switchView('settings'); runCheckUpdate(); }, icon: 'refresh' },
-          { label: 'Refresh All Data', action: () => { state.cmdOpen = false; bootstrap(); }, icon: 'refresh' },
+          { label: tr('cmd_check_updates', 'Check for Updates'), action: () => { state.cmdOpen = false; state.settingsTab = 'cors'; switchView('settings'); runCheckUpdate(); }, icon: 'refresh' },
+          { label: tr('cmd_refresh_all', 'Refresh All Data'), action: () => { state.cmdOpen = false; bootstrap(); }, icon: 'refresh' },
         ];
         const q = state.cmdQuery.toLowerCase();
         const filtered = cmds.filter(c => c.label.toLowerCase().includes(q));
@@ -2858,7 +2872,7 @@
               <div class="modal-body" style="padding:16px">
                 <div class="input-icon-wrap">
                   ${ic('search', 'ic-sm')}
-                  <input class="input" id="cmd-input" value="${esc(state.cmdQuery)}" placeholder="Jump to page or action..." autofocus>
+                  <input class="input" id="cmd-input" value="${esc(state.cmdQuery)}" placeholder="${esc(tr('cmd_placeholder', 'Jump to page or action...'))}" autofocus>
                 </div>
                 <div class="cmd-list">
                   ${filtered.map((c, idx) => `<button type="button" class="cmd-item" data-action="run-cmd" data-idx="${idx}"><span style="display:flex;align-items:center;gap:10px">${ic(c.icon, 'ic-sm')}${esc(c.label)}</span>${c.kbd ? `<span class="kbd">${c.kbd}</span>` : ''}</button>`).join('')}
@@ -2879,40 +2893,40 @@
           <div class="modal-backdrop" data-backdrop="modal">
             <div class="modal-panel">
               <div class="modal-head">
-                <h3 class="modal-title">${isEdit ? 'Edit Merchant' : 'Add New Merchant'}</h3>
+                <h3 class="modal-title">${esc(isEdit ? tr('edit_merchant', 'Edit Merchant') : tr('add_new_merchant', 'Add New Merchant'))}</h3>
                 <button type="button" class="btn btn-ghost btn-icon-sm" data-action="close-modal">${ic('x', 'ic-sm')}</button>
               </div>
               <form id="merchant-form">
                 <div class="modal-body">
                   <div class="grid grid-2">
-                    <div class="field"><label class="label">Merchant Code *</label><input class="input mono" name="code_merchant" value="${esc(m.code_merchant)}" placeholder="aba_merchant_1" ${isEdit ? 'readonly' : 'required'}></div>
-                    <div class="field"><label class="label">Store Name *</label><input class="input" name="name" value="${esc(m.name)}" placeholder="My Coffee Shop" required></div>
+                    <div class="field"><label class="label">${esc(tr('code_merchant', 'Merchant Code'))} *</label><input class="input mono" name="code_merchant" value="${esc(m.code_merchant)}" placeholder="aba_merchant_1" ${isEdit ? 'readonly' : 'required'}></div>
+                    <div class="field"><label class="label">${esc(tr('store_name_label', 'Store Name'))} *</label><input class="input" name="name" value="${esc(m.name)}" placeholder="My Coffee Shop" required></div>
                   </div>
-                  <div class="field"><label class="label">Description</label><input class="input" name="description" value="${esc(m.description || '')}" placeholder="Short note..."></div>
-                  <div class="field"><label class="label">Logo URL (Optional)</label><input class="input" name="merchant_logo_url" value="${esc(m.merchant_logo_url || '')}" placeholder="https://.../logo.png"></div>
+                  <div class="field"><label class="label">${esc(tr('description', 'Description'))}</label><input class="input" name="description" value="${esc(m.description || '')}" placeholder="..."></div>
+                  <div class="field"><label class="label">${esc(tr('logo_url_label', 'Logo URL (Optional)'))}</label><input class="input" name="merchant_logo_url" value="${esc(m.merchant_logo_url || '')}" placeholder="https://.../logo.png"></div>
                   <div class="grid grid-2">
-                    <div class="field"><label class="label">USD Payment Link *</label><input class="input" name="payment_link_usd" value="${esc(m.payment_link_usd)}" placeholder="https://link.payway.com.kh/..." required></div>
-                    <div class="field"><label class="label">KHR Payment Link *</label><input class="input" name="payment_link_khr" value="${esc(m.payment_link_khr)}" placeholder="https://link.payway.com.kh/..." required></div>
+                    <div class="field"><label class="label">${esc(tr('usd_link_label', 'USD Payment Link'))} *</label><input class="input" name="payment_link_usd" value="${esc(m.payment_link_usd)}" placeholder="https://link.payway.com.kh/..." required></div>
+                    <div class="field"><label class="label">${esc(tr('khr_link_label', 'KHR Payment Link'))} *</label><input class="input" name="payment_link_khr" value="${esc(m.payment_link_khr)}" placeholder="https://link.payway.com.kh/..." required></div>
                   </div>
                   <div class="field">
                     <label class="label">
-                      <span>Webhook URL (Optional)</span>
-                      <button type="button" class="btn btn-sm" data-action="modal-ping-webhook">${ic('webhook', 'ic-sm')}Test Ping</button>
+                      <span>${esc(tr('webhook_url_label', 'Webhook URL (Optional)'))}</span>
+                      <button type="button" class="btn btn-sm" data-action="modal-ping-webhook">${ic('webhook', 'ic-sm')}${esc(tr('test_ping_btn', 'Test Ping'))}</button>
                     </label>
                     <input class="input mono" id="m-webhook-url" name="webhook_url" value="${esc(m.webhook_url || '')}" placeholder="https://your-site.com/api/webhook">
                   </div>
                   <div class="field">
                     <label class="label">
-                      <span>Telegram Chat ID (Optional)</span>
-                      ${state.detectedChats.length ? `<select class="select select-sm" id="m-tg-insert" style="width:auto"><option value="">+ Insert Chat</option>${state.detectedChats.map(c => `<option value="${esc(c.chat_id)}">${esc(c.title)} (${esc(c.chat_id)})</option>`).join('')}</select>` : ''}
+                      <span>${esc(tr('merchant_telegram_chat', 'Telegram Chat ID (Optional)'))}</span>
+                      ${state.detectedChats.length ? `<select class="select select-sm" id="m-tg-insert" style="width:auto"><option value="">+ ${esc(tr('insert_detected_chat', 'Insert Chat'))}</option>${state.detectedChats.map(c => `<option value="${esc(c.chat_id)}">${esc(c.title)} (${esc(c.chat_id)})</option>`).join('')}</select>` : ''}
                     </label>
-                    <input class="input mono" id="m-tg-input" name="telegram_chat_id" value="${esc(m.telegram_chat_id || '')}" placeholder="-1001234567890 (leave empty for Global)">
+                    <input class="input mono" id="m-tg-input" name="telegram_chat_id" value="${esc(m.telegram_chat_id || '')}" placeholder="-1001234567890">
                   </div>
-                  ${isEdit ? `<div class="field"><label class="label">Status</label><select class="select" name="status"><option value="ACTIVE" ${m.status === 'ACTIVE' ? 'selected' : ''}>ACTIVE</option><option value="INACTIVE" ${m.status === 'INACTIVE' ? 'selected' : ''}>INACTIVE</option></select></div>` : `<input type="hidden" name="status" value="ACTIVE">`}
+                  ${isEdit ? `<div class="field"><label class="label">${esc(tr('status', 'Status'))}</label><select class="select" name="status"><option value="ACTIVE" ${m.status === 'ACTIVE' ? 'selected' : ''}>${esc(tr('status_active', 'ACTIVE'))}</option><option value="INACTIVE" ${m.status === 'INACTIVE' ? 'selected' : ''}>${esc(tr('status_inactive', 'INACTIVE'))}</option></select></div>` : `<input type="hidden" name="status" value="ACTIVE">`}
                 </div>
                 <div class="modal-foot">
-                  <button type="button" class="btn" data-action="close-modal">Cancel</button>
-                  <button type="submit" class="btn btn-primary">${ic('check', 'ic-sm')}${isEdit ? 'Save Changes' : 'Create Merchant'}</button>
+                  <button type="button" class="btn" data-action="close-modal">${esc(tr('cancel', 'Cancel'))}</button>
+                  <button type="submit" class="btn btn-primary">${ic('check', 'ic-sm')}${esc(isEdit ? tr('save_changes', 'Save Changes') : tr('create_merchant', 'Create Merchant'))}</button>
                 </div>
               </form>
             </div>
@@ -2927,18 +2941,18 @@
           <div class="modal-backdrop" data-backdrop="modal">
             <div class="modal-panel sm">
               <div class="modal-head">
-                <h3 class="modal-title">${isEdit ? 'Edit API Key' : 'Create API Key'}</h3>
+                <h3 class="modal-title">${esc(isEdit ? tr('edit_apikey', 'Edit API Key') : tr('create_apikey', 'Create API Key'))}</h3>
                 <button type="button" class="btn btn-ghost btn-icon-sm" data-action="close-modal">${ic('x', 'ic-sm')}</button>
               </div>
               <form id="apikey-form">
                 <div class="modal-body">
-                  <div class="field"><label class="label">Key Name *</label><input class="input" name="name" value="${esc(k.name)}" placeholder="POS System 1" required></div>
-                  <div class="field"><label class="label">Description</label><textarea class="textarea" name="description" rows="2">${esc(k.description || '')}</textarea></div>
-                  ${isEdit ? `<div class="field"><label class="label">Status</label><select class="select" name="status"><option value="ACTIVE" ${k.status === 'ACTIVE' ? 'selected' : ''}>ACTIVE</option><option value="REVOKED" ${k.status === 'REVOKED' ? 'selected' : ''}>REVOKED</option></select></div>` : ''}
+                  <div class="field"><label class="label">${esc(tr('api_key_name', 'Key Name'))} *</label><input class="input" name="name" value="${esc(k.name)}" placeholder="POS System 1" required></div>
+                  <div class="field"><label class="label">${esc(tr('description', 'Description'))}</label><textarea class="textarea" name="description" rows="2">${esc(k.description || '')}</textarea></div>
+                  ${isEdit ? `<div class="field"><label class="label">${esc(tr('status', 'Status'))}</label><select class="select" name="status"><option value="ACTIVE" ${k.status === 'ACTIVE' ? 'selected' : ''}>${esc(tr('status_active', 'ACTIVE'))}</option><option value="REVOKED" ${k.status === 'REVOKED' ? 'selected' : ''}>${esc(tr('status_revoked', 'REVOKED'))}</option></select></div>` : ''}
                 </div>
                 <div class="modal-foot">
-                  <button type="button" class="btn" data-action="close-modal">Cancel</button>
-                  <button type="submit" class="btn btn-primary">${ic('check', 'ic-sm')}${isEdit ? 'Update Key' : 'Generate Key'}</button>
+                  <button type="button" class="btn" data-action="close-modal">${esc(tr('cancel', 'Cancel'))}</button>
+                  <button type="submit" class="btn btn-primary">${ic('check', 'ic-sm')}${esc(isEdit ? tr('update_key', 'Update Key') : tr('generate_key', 'Generate Key'))}</button>
                 </div>
               </form>
             </div>
@@ -2952,15 +2966,15 @@
           <div class="modal-backdrop" data-backdrop="modal">
             <div class="modal-panel sm">
               <div class="modal-head">
-                <h3 class="modal-title">Payment Preview · #${esc(id)}</h3>
+                <h3 class="modal-title">${esc(tr('payment_preview', 'Payment Preview'))} · #${esc(id)}</h3>
                 <button type="button" class="btn btn-ghost btn-icon-sm" data-action="close-modal">${ic('x', 'ic-sm')}</button>
               </div>
               <div class="modal-body" style="padding:14px">
                 <div class="phone-screen" style="height:470px"><iframe src="/api/v1/payment/qr-code/verify/${esc(id)}"></iframe></div>
               </div>
               <div class="modal-foot">
-                <a class="btn btn-sm" href="/api/v1/payment/qr-code/verify/${esc(id)}" target="_blank" rel="noopener">${ic('ext', 'ic-sm')}Open Full</a>
-                <button type="button" class="btn btn-primary btn-sm" data-action="close-modal">Done</button>
+                <a class="btn btn-sm" href="/api/v1/payment/qr-code/verify/${esc(id)}" target="_blank" rel="noopener">${ic('ext', 'ic-sm')}${esc(tr('open_full', 'Open Full'))}</a>
+                <button type="button" class="btn btn-primary btn-sm" data-action="close-modal">${esc(tr('done_btn', 'Done'))}</button>
               </div>
             </div>
           </div>`;
@@ -3412,7 +3426,7 @@
       if (a === 'delete-apikey') {
         const id = btn.dataset.id;
         return askConfirm({
-          title: 'Delete API Key', message: 'Clients using this token will immediately lose access.', okText: 'Delete', danger: true,
+          title: tr('delete_key_title', 'Delete API Key'), message: tr('delete_key_msg', 'Clients using this token will immediately lose access.'), okText: tr('delete', 'Delete'), danger: true,
           onOk: async () => { try { await api(`/api/v1/admin/apikeys/${id}`, { method: 'DELETE' }); toast('API Key deleted', 'success'); fetchMerchantsAndKeys(); } catch (err) { toast(err.message, 'error'); } },
         });
       }
@@ -3440,15 +3454,15 @@
       if (a === 'logs-next') { state.analyticsPage += 1; render(); return; }
       if (a === 'purge-logs') {
         return askConfirm({
-          title: 'Clear All Traffic Logs', message: 'This will permanently delete every recorded API request log.', okText: 'Clear All', danger: true,
-          onOk: async () => { try { await api('/api/v1/admin/analytics/clear', { method: 'DELETE' }); toast('All traffic logs cleared', 'success'); fetchAnalytics(); } catch (err) { toast(err.message, 'error'); } },
+          title: tr('clear_logs_title', 'Clear All Traffic Logs'), message: tr('clear_logs_msg', 'This will permanently delete every recorded API request log.'), okText: tr('clear_all_data', 'Clear All'), danger: true,
+          onOk: async () => { try { await api('/api/v1/admin/analytics/clear', { method: 'DELETE' }); toast(tr('clear_success', 'All traffic logs cleared'), 'success'); fetchAnalytics(); } catch (err) { toast(err.message, 'error'); } },
         });
       }
       if (a === 'ban-ip-row') {
         const ip = btn.dataset.ip;
         return askConfirm({
-          title: 'Ban IP Address', message: `Block all future requests from ${ip}?`, okText: 'Ban IP', danger: true,
-          onOk: async () => { try { await api('/api/v1/admin/banned_ips', { method: 'POST', json: { ip_address: ip, reason: 'Banned from Traffic Logs' } }); toast(`Banned ${ip}`, 'success'); } catch (err) { toast(err.message, 'error'); } },
+          title: tr('ban_ip_title', 'Ban IP Address'), message: `${tr('ban_ip_msg', 'Block all future requests from')} ${ip}?`, okText: tr('ban_ip', 'Ban IP'), danger: true,
+          onOk: async () => { try { await api('/api/v1/admin/banned_ips', { method: 'POST', json: { ip_address: ip, reason: 'Banned from Traffic Logs' } }); toast(`${tr('ban_success', 'Banned')} ${ip}`, 'success'); } catch (err) { toast(err.message, 'error'); } },
         });
       }
     });
@@ -3572,7 +3586,7 @@
           await api(isEdit ? `/api/v1/admin/merchants/${encodeURIComponent(state.modal.data.code_merchant)}` : '/api/v1/admin/merchants', {
             method: isEdit ? 'PUT' : 'POST', json: data,
           });
-          toast(isEdit ? 'Merchant updated!' : 'Merchant created!', 'success');
+          toast(isEdit ? tr('merchant_updated', 'Merchant updated!') : tr('merchant_created', 'Merchant created!'), 'success');
           state.modal = null;
           fetchMerchantsAndKeys();
         } catch (err) { toast(err.message, 'error'); }
