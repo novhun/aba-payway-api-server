@@ -44,7 +44,7 @@
       --radius-xs: 8px;
       --sidebar-w: 244px;
       --header-h: 64px;
-      --font: 'Kantumruy Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif;
+      --font: 'Kantumruy Pro', 'Noto Sans Lao', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif;
       --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       --ease: cubic-bezier(0.22, 1, 0.36, 1);
     }
@@ -1070,12 +1070,13 @@
       align-items: center;
     }
     .mobile-nav button {
-      flex: 1;
+      flex: 1 1 0;
+      min-width: 0;
       display: flex;
       flex-direction: column;
       align-items: center;
       gap: 3px;
-      padding: 6px 2px;
+      padding: 6px 3px;
       border: none;
       background: transparent;
       color: var(--text-3);
@@ -1084,7 +1085,18 @@
       font-weight: 600;
       cursor: pointer;
       border-radius: 9px;
+      overflow: hidden;
       transition: color 0.15s;
+    }
+    .mobile-nav button span {
+      display: block;
+      width: 100%;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-align: center;
+      line-height: 1.2;
     }
     .mobile-nav button.active { color: var(--accent); }
 
@@ -1253,7 +1265,7 @@
       taskSearch: '',
       taskPage: 1,
       qr: { invoiceId: null, apiKey: null, countdown: null, status: null, code_merchant: '', currency: 'USD', amount: '1.00', api_key: '' },
-      docs: { endpoint: 'create', langTab: 'live', apiKey: '', invoiceId: '', payload: '{\n  "code_merchant": "aba_merchant_1",\n  "amount": "1.50",\n  "currency": "USD"\n}', result: null, resultMs: null, testing: false },
+      docs: { endpoint: 'create', langTab: 'live', apiKey: '', invoiceId: '', payload: '{\n  "code_merchant": "aba_merchant_1",\n  "amount": "1.50",\n  "currency": "USD",\n  "callback_url": "https://your-site.com/api/payway-webhook"\n}', result: null, resultMs: null, testing: false, webhookEvent: 'payment.success', webhookLang: 'node', webhookTestUrl: '', webhookTestRes: null, webhookTesting: false },
       tgMode: 'auto',
       botProfile: null,
       detectedChats: [],
@@ -1263,6 +1275,7 @@
       cmdOpen: false,
       cmdQuery: '',
       pwaPrompt: null,
+      update: { checking: false, updating: false, checked: false, info: null, logs: null, error: null },
       loginError: '',
       loginBusy: false,
       loadedAt: {},
@@ -1385,6 +1398,9 @@
         if (!state.qr.api_key && activeK) state.qr.api_key = activeK.key_value;
         if (!state.docs.apiKey && activeK) state.docs.apiKey = activeK.key_value;
         if (!state.docs.invoiceId && state.dashboard.recent_tasks?.length) state.docs.invoiceId = String(state.dashboard.recent_tasks[0].id);
+
+        // Lazy background version info fetch
+        api('/api/v1/admin/version').then(v => { state.update.info = v; if (state.view === 'settings') render(); const el = document.getElementById('sidebar-ver-text'); if (el) el.textContent = `${v.current_version} · ${v.current_commit}`; }).catch(() => {});
 
         // Lazy background auto-fetch bot profile if token configured
         if (state.settings.telegram_bot_token && !state.botProfile) {
@@ -1622,19 +1638,19 @@
           <div class="login-brand">
             <img class="brand-mark" src="/assets/icons/icon-192.png" alt="PayWay KHQR" style="padding:0;background:transparent;object-fit:contain">
             <h1 class="login-title">PayWay Command Center</h1>
-            <p class="login-sub">Ultra-fast KHQR Automation Engine · UI v1</p>
+            <p class="login-sub">${esc(tr('login_sub', 'Ultra-fast KHQR Automation Engine · UI v1'))}</p>
           </div>
           ${state.loginError ? `<div class="login-err">${esc(state.loginError)}</div>` : ''}
           <form id="login-form">
             <div class="field">
-              <label class="label">Username</label>
+              <label class="label">${esc(tr('username', 'Username'))}</label>
               <div class="input-icon-wrap">
                 ${ic('user', 'ic-sm')}
                 <input class="input" type="text" name="username" placeholder="admin" required autocomplete="username" autofocus>
               </div>
             </div>
             <div class="field">
-              <label class="label">Password</label>
+              <label class="label">${esc(tr('password', 'Password'))}</label>
               <div class="input-icon-wrap">
                 ${ic('lock', 'ic-sm')}
                 <input class="input" id="login-pw" type="password" name="password" placeholder="••••••••" required autocomplete="current-password" style="padding-right:40px">
@@ -1643,16 +1659,22 @@
             </div>
             <button type="submit" class="btn btn-primary btn-lg btn-block mt-16" ${state.loginBusy ? 'disabled' : ''}>
               ${state.loginBusy ? ic('refresh', 'ic-sm spin') : ic('bolt', 'ic-sm')}
-              ${state.loginBusy ? 'Signing in...' : 'Sign In to Dashboard'}
+              ${state.loginBusy ? esc(tr('signing_in', 'Signing in...')) : esc(tr('sign_in', 'Sign In to Dashboard'))}
             </button>
           </form>
-          <div class="row-between mt-16" style="padding-top:14px;border-top:1px solid var(--border)">
-            <span class="hint">Theme</span>
+          <div class="row-between mt-16" style="padding-top:14px;border-top:1px solid var(--border);gap:10px">
             <div class="pills">
-              <button class="pill ${state.theme === 'dark' ? 'active' : ''}" data-action="set-theme" data-val="dark">Dark</button>
-              <button class="pill ${state.theme === 'light' ? 'active' : ''}" data-action="set-theme" data-val="light">Light</button>
-              <button class="pill ${state.theme === 'glass' ? 'active' : ''}" data-action="set-theme" data-val="glass">Glass</button>
+              <button type="button" class="pill ${state.theme === 'dark' ? 'active' : ''}" data-action="set-theme" data-val="dark">Dark</button>
+              <button type="button" class="pill ${state.theme === 'light' ? 'active' : ''}" data-action="set-theme" data-val="light">Light</button>
+              <button type="button" class="pill ${state.theme === 'glass' ? 'active' : ''}" data-action="set-theme" data-val="glass">Glass</button>
             </div>
+            <select class="select select-sm lang-select" style="width:118px" aria-label="Language">
+              <option value="en" ${state.lang === 'en' ? 'selected' : ''}>🇺🇸 EN</option>
+              <option value="km" ${state.lang === 'km' ? 'selected' : ''}>🇰🇭 ខ្មែរ</option>
+              <option value="zh" ${state.lang === 'zh' ? 'selected' : ''}>🇨🇳 中文</option>
+              <option value="vi" ${state.lang === 'vi' ? 'selected' : ''}>🇻🇳 Tiếng Việt</option>
+              <option value="lo" ${state.lang === 'lo' ? 'selected' : ''}>🇱🇦 ລາວ</option>
+            </select>
           </div>
         </div>
       </div>`;
@@ -2212,7 +2234,7 @@
               </div>
               <button type="submit" class="btn btn-primary btn-lg btn-block mt-16" ${state.loading ? 'disabled' : ''}>
                 ${state.loading ? ic('refresh', 'ic-sm spin') : ic('bolt', 'ic-sm')}
-                Generate Live KHQR
+                ${esc(tr('generate_qr', 'Generate Live KHQR'))}
               </button>
             </form>
             ${q.invoiceId ? `
@@ -2278,18 +2300,44 @@
       return `<img src="${origin}/api/v1/payment/qr-code/download/${id}" alt="KHQR" />`;
     }
 
+    function buildWebhookPayload(ev) {
+      const base = {
+        event: ev,
+        invoice_id: ev === 'webhook.test_ping' ? 999999 : 12345,
+        tran_id: ev === 'payment.success' ? 'TXN20261223987654' : (ev === 'webhook.test_ping' ? 'TEST_TRAN_999' : ''),
+        amount: ev === 'webhook.test_ping' ? '1.00' : '1.50',
+        currency: 'USD',
+        status: ev === 'payment.success' ? 'SUCCESS' : ev === 'payment.expired' ? 'EXPIRED' : ev === 'payment.failed' ? 'FAILED' : 'SUCCESS',
+        merchant_name: ev === 'webhook.test_ping' ? 'TEST STORE' : 'MY COFFEE SHOP',
+        code_merchant: ev === 'webhook.test_ping' ? 'test_merchant' : 'aba_merchant_1',
+        receipt_link: ev === 'payment.success' ? 'https://link.payway.com.kh/receipt/12345' : (ev === 'webhook.test_ping' ? 'https://link.payway.com.kh/receipt-sample' : ''),
+        timestamp: '2026-12-23T06:45:00.000000Z',
+      };
+      return JSON.stringify(base, null, 2);
+    }
+
+    function buildWebhookReceiverSample(lang) {
+      if (lang === 'python') return `from fastapi import FastAPI, Request\n\napp = FastAPI()\n\n@app.post("/api/payway-webhook")\nasync def payway_webhook(request: Request):\n    event = request.headers.get("X-PayWay-Event")\n    data = await request.json()\n\n    if event == "payment.success" and data.get("status") == "SUCCESS":\n        invoice_id = data["invoice_id"]\n        tran_id = data["tran_id"]\n        amount = data["amount"]\n        # TODO: Mark order paid in your DB (idempotent by invoice_id)\n        print(f"Paid #{invoice_id}: {amount} {data['currency']} ({tran_id})")\n    elif event in ("payment.expired", "payment.failed"):\n        print(f"Order #{data['invoice_id']} {event}")\n\n    return {"received": True}  # Return HTTP 200 within 10s`;
+      if (lang === 'php') return `<?php\n$event = $_SERVER['HTTP_X_PAYWAY_EVENT'] ?? '';\n$raw = file_get_contents('php://input');\n$data = json_decode($raw, true);\n\nif (!$data) {\n    http_response_code(400);\n    exit('Invalid JSON');\n}\n\nif ($event === 'payment.success' && ($data['status'] ?? '') === 'SUCCESS') {\n    $invoiceId = $data['invoice_id'];\n    $tranId = $data['tran_id'];\n    $amount = $data['amount'];\n    // TODO: Update order status in your database\n}\n\nhttp_response_code(200);\nheader('Content-Type: application/json');\necho json_encode(['received' => true]);`;
+      if (lang === 'curl') return `curl -X POST "https://your-site.com/api/payway-webhook" \\\n  -H "Content-Type: application/json" \\\n  -H "User-Agent: DigitalKH-PayWay-Webhook/1.0" \\\n  -H "X-PayWay-Event: payment.success" \\\n  -H "X-PayWay-Invoice-Id: 12345" \\\n  -d '${buildWebhookPayload('payment.success').replace(/\n\s*/g, ' ')}'`;
+      return `import express from 'express';\nconst app = express();\napp.use(express.json());\n\napp.post('/api/payway-webhook', async (req, res) => {\n  const event = req.header('X-PayWay-Event');\n  const data = req.body;\n\n  if (event === 'payment.success' && data.status === 'SUCCESS') {\n    // TODO: Mark invoice #data.invoice_id paid (idempotent!)\n    console.log('Paid:', data.invoice_id, data.amount, data.currency, data.tran_id);\n  } else if (event === 'payment.expired' || event === 'payment.failed') {\n    console.log('Not paid:', data.invoice_id, event);\n  }\n\n  // Return HTTP 2xx within 10s to stop retries\n  res.status(200).json({ received: true });\n});`;
+    }
+
     function buildApiDocsPage() {
       const d = state.docs;
       const origin = window.location.origin;
       const activeKeys = state.api_keys.filter(k => k.status === 'ACTIVE');
       const endpoints = [
-        { id: 'create', method: 'POST', path: '/api/v1/payment/create', desc: 'Create a KHQR payment invoice & start worker.' },
-        { id: 'verify_json', method: 'GET', path: '/api/v1/payment/verify/{id}', desc: 'Fetch payment status, deeplinks & receipt JSON.' },
+        { id: 'create', method: 'POST', path: '/api/v1/payment/create', desc: 'Create a KHQR payment invoice & start worker (supports optional callback_url).' },
+        { id: 'verify_json', method: 'GET', path: '/api/v1/payment/verify/{id}', desc: 'Fetch payment status, deeplinks, webhook_status & receipt JSON.' },
         { id: 'verify_html', method: 'GET', path: '/api/v1/payment/qr-code/verify/{id}', desc: 'Embeddable live KHQR checkout card (HTML/iframe).' },
         { id: 'download_qr', method: 'GET', path: '/api/v1/payment/qr-code/download/{id}', desc: 'Download pure PNG binary of the KHQR code.' },
       ];
       const langs = [['live', 'Live Test'], ['curl', 'cURL'], ['python', 'Python'], ['node', 'Node.js'], ['php', 'PHP'], ['react', 'React'], ['vue', 'Vue']];
       const sample = d.langTab !== 'live' ? buildCodeSample(d.endpoint, d.langTab, d.apiKey, origin, d.invoiceId, d.payload) : '';
+      const whPayload = buildWebhookPayload(d.webhookEvent || 'payment.success');
+      const whReceiver = buildWebhookReceiverSample(d.webhookLang || 'node');
+      const whHeaders = `Content-Type: application/json\nUser-Agent: DigitalKH-PayWay-Webhook/1.0\nX-PayWay-Event: ${d.webhookEvent || 'payment.success'}\nX-PayWay-Invoice-Id: ${d.webhookEvent === 'webhook.test_ping' ? '999999' : '12345'}`;
 
       return `
         <div class="card card-pad mb-16">
@@ -2314,7 +2362,7 @@
             </button>`).join('')}
         </div>
 
-        <div class="card">
+        <div class="card mb-20">
           <div class="tabs-bar">
             ${langs.map(([id, lbl]) => `<button class="tab-btn ${d.langTab === id ? 'active' : ''}" data-action="docs-lang" data-val="${id}">${lbl}</button>`).join('')}
           </div>
@@ -2323,7 +2371,7 @@
               ${d.endpoint === 'create' ? `
                 <div class="field">
                   <label class="label">JSON Request Body</label>
-                  <textarea class="textarea mono" id="docs-payload" rows="5">${esc(d.payload)}</textarea>
+                  <textarea class="textarea mono" id="docs-payload" rows="6">${esc(d.payload)}</textarea>
                 </div>
                 <button class="btn btn-primary" data-action="docs-run" ${d.testing ? 'disabled' : ''}>${d.testing ? ic('refresh', 'ic-sm spin') : ic('send', 'ic-sm')}Send POST Request</button>
               ` : `
@@ -2359,6 +2407,89 @@
               </div>
             `}
           </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3 class="card-title">${ic('webhook', 'ic-sm')}${esc(tr('webhooks_guide', 'Webhooks Guide & Sample Payloads'))}</h3>
+            <span class="badge b-purple">POST Callback &bull; Auto-Retry 3x</span>
+          </div>
+          <div class="card-pad">
+            <div class="grid grid-3 mb-16">
+              <div class="alert-box">
+                <div style="font-weight:700;margin-bottom:4px">1. Configure URL</div>
+                <div class="hint">Set a default <b>Webhook URL</b> per merchant in <b>Merchants</b>, or pass <span class="mono">callback_url</span> in <span class="mono">POST /api/v1/payment/create</span> to override per order.</div>
+              </div>
+              <div class="alert-box">
+                <div style="font-weight:700;margin-bottom:4px">2. Respond HTTP 2xx</div>
+                <div class="hint">Return any <span class="mono">200–299</span> status within <b>10 seconds</b>. Handle duplicate deliveries safely using <span class="mono">invoice_id</span> (idempotency).</div>
+              </div>
+              <div class="alert-box">
+                <div style="font-weight:700;margin-bottom:4px">3. Retries &amp; Tracking</div>
+                <div class="hint">Failed deliveries retry <b>3 times</b> (2s, 4s backoff). Final status (<span class="mono">DELIVERED</span> / <span class="mono">FAILED</span>) is saved in the Ledger.</div>
+              </div>
+            </div>
+
+            <div class="row-between mb-16">
+              <div style="font-weight:700;font-size:13.5px">Sample Webhook Payload</div>
+              <div class="pills">
+                ${['payment.success', 'payment.expired', 'payment.failed', 'webhook.test_ping'].map(ev => `<button type="button" class="pill ${(d.webhookEvent || 'payment.success') === ev ? 'active' : ''}" data-action="docs-wh-event" data-val="${ev}">${ev}</button>`).join('')}
+              </div>
+            </div>
+
+            <div class="grid grid-2 mb-16">
+              <div class="code-box">
+                <div class="code-box-head">
+                  <span>JSON Body (${esc(d.webhookEvent || 'payment.success')})</span>
+                  <button type="button" class="btn btn-sm btn-ghost" style="color:#94a3b8" data-action="copy" data-val="${esc(whPayload)}">${ic('copy', 'ic-sm')}Copy JSON</button>
+                </div>
+                <pre>${esc(whPayload)}</pre>
+              </div>
+              <div class="code-box">
+                <div class="code-box-head">
+                  <span>HTTP Headers Sent</span>
+                  <button type="button" class="btn btn-sm btn-ghost" style="color:#94a3b8" data-action="copy" data-val="${esc(whHeaders)}">${ic('copy', 'ic-sm')}Copy</button>
+                </div>
+                <pre>${esc(whHeaders)}</pre>
+                <div style="padding:10px 14px;border-top:1px solid rgba(255,255,255,0.08);font-size:12px;color:#94a3b8">
+                  <div style="margin-bottom:4px"><b style="color:#e2e8f0">Events:</b></div>
+                  <div><span class="badge b-success" style="margin:2px 4px 2px 0">payment.success</span> Payment approved &amp; receipt captured</div>
+                  <div><span class="badge b-neutral" style="margin:2px 4px 2px 0">payment.expired</span> Countdown expired without payment</div>
+                  <div><span class="badge b-danger" style="margin:2px 4px 2px 0">payment.failed</span> Worker error or invalid link</div>
+                  <div><span class="badge b-purple" style="margin:2px 4px 2px 0">webhook.test_ping</span> Manual test ping from Admin UI</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="field mb-16">
+              <label class="label">Live Test Webhook Ping</label>
+              <div class="input-group">
+                <input class="input mono" id="docs-wh-url" value="${esc(d.webhookTestUrl || '')}" placeholder="https://webhook.site/your-unique-id">
+                <button type="button" class="btn btn-primary" data-action="docs-wh-ping" ${d.webhookTesting ? 'disabled' : ''}>${d.webhookTesting ? ic('refresh', 'ic-sm spin') : ic('send', 'ic-sm')}Send Test Ping</button>
+              </div>
+              ${d.webhookTestRes ? `
+                <div class="code-box mt-12">
+                  <div class="code-box-head">
+                    <span>Webhook Ping Result &bull; ${d.webhookTestRes.success ? '<b style="color:#10b981">DELIVERED</b>' : '<b style="color:#ef4444">FAILED</b>'} (HTTP ${esc(d.webhookTestRes.status_code ?? 0)})</span>
+                  </div>
+                  <pre>${esc(JSON.stringify(d.webhookTestRes, null, 2))}</pre>
+                </div>` : ''}
+            </div>
+
+            <div style="font-weight:700;font-size:13.5px;margin-bottom:8px">Receiver Handler Code Examples</div>
+            <div class="card" style="background:transparent">
+              <div class="tabs-bar">
+                ${[['node', 'Node.js (Express)'], ['python', 'Python (FastAPI)'], ['php', 'PHP'], ['curl', 'cURL Test']].map(([id, lbl]) => `<button type="button" class="tab-btn ${(d.webhookLang || 'node') === id ? 'active' : ''}" data-action="docs-wh-lang" data-val="${id}">${lbl}</button>`).join('')}
+              </div>
+              <div class="code-box" style="border:none;border-radius:0">
+                <div class="code-box-head">
+                  <span>${esc((d.webhookLang || 'node').toUpperCase())}</span>
+                  <button type="button" class="btn btn-sm btn-ghost" style="color:#94a3b8" data-action="copy" data-val="${esc(whReceiver)}">${ic('copy', 'ic-sm')}Copy Code</button>
+                </div>
+                <pre>${esc(whReceiver)}</pre>
+              </div>
+            </div>
+          </div>
         </div>`;
     }
 
@@ -2372,7 +2503,7 @@
             <button class="tab-btn ${tab === 'telegram' ? 'active' : ''}" data-action="settings-tab" data-val="telegram">${ic('send', 'ic-sm')}Telegram Bot</button>
             <button class="tab-btn ${tab === 'apikeys' ? 'active' : ''}" data-action="settings-tab" data-val="apikeys">${ic('key', 'ic-sm')}API Keys <span class="badge b-neutral">${state.api_keys.length}</span></button>
             <button class="tab-btn ${tab === 'cors' ? 'active' : ''}" data-action="settings-tab" data-val="cors">${ic('globe', 'ic-sm')}CORS &amp; System</button>
-            <button class="tab-btn ${tab === 'security' ? 'active' : ''}" data-action="settings-tab" data-val="security">${ic('shield', 'ic-sm')}Banned IPs <span class="badge b-danger">${state.banned_ips.length}</span></button>
+            <button class="tab-btn ${tab === 'security' ? 'active' : ''}" data-action="settings-tab" data-val="security">${ic('shield', 'ic-sm')}${esc(tr('banned_ips', 'Banned IPs'))} <span class="badge b-danger">${state.banned_ips.length}</span></button>
           </div>
           <div class="card-pad">
             ${tab === 'telegram' ? `
@@ -2480,6 +2611,63 @@
                 <div class="card card-pad" style="background:var(--surface-2)"><div class="hint">UI Version</div><b style="font-size:22px;color:var(--accent)">v1 Fast</b></div>
                 <div class="card card-pad" style="background:var(--surface-2)"><div class="hint">SQLite WAL &amp; GZip</div><b style="font-size:22px;color:var(--success)">Enabled</b></div>
               </div>
+
+              <div class="card card-pad mb-20" style="background:var(--surface-2)">
+                ${(() => {
+                  const u = state.update;
+                  const inf = u.info;
+                  return `
+                  <div class="row-between mb-16">
+                    <div>
+                      <h3 class="card-title">${ic('refresh', u.checking || u.updating ? 'ic-sm spin' : 'ic-sm')}${esc(tr('software_updates', 'Software Updates'))}</h3>
+                      <div class="hint mono" style="margin-top:3px">
+                        ${inf ? `${esc(inf.current_version)} &bull; ${esc(inf.current_commit)} &bull; ${esc(inf.branch)} &bull; ${esc(inf.runtime)}` : 'Click Check for Update to inspect latest version'}
+                      </div>
+                    </div>
+                    <div class="row">
+                      ${u.checked && !u.error ? (inf?.has_update
+                        ? `<span class="badge b-warning">${ic('bolt', 'ic-sm')}${esc(tr('update_available', 'Update Available'))} (${inf.behind_count})</span>`
+                        : `<span class="badge b-success">${ic('checkCircle', 'ic-sm')}${esc(tr('up_to_date', 'Up to date'))}</span>`) : ''}
+                      <button type="button" class="btn btn-sm" data-action="check-update" ${u.checking || u.updating ? 'disabled' : ''}>
+                        ${u.checking ? ic('refresh', 'ic-sm spin') : ic('search', 'ic-sm')}
+                        ${u.checking ? esc(tr('checking_update', 'Checking...')) : esc(tr('check_update', 'Check for Update'))}
+                      </button>
+                      ${u.checked && inf?.has_update ? `
+                        <button type="button" class="btn btn-sm btn-primary" data-action="apply-update" ${u.updating ? 'disabled' : ''}>
+                          ${u.updating ? ic('refresh', 'ic-sm spin') : ic('download', 'ic-sm')}
+                          ${u.updating ? esc(tr('updating_app', 'Updating...')) : esc(tr('update_now', 'Update Now'))}
+                        </button>` : ''}
+                    </div>
+                  </div>
+                  ${u.error ? `<div class="alert-box mb-12" style="border-color:rgba(239,68,68,.35);background:var(--danger-soft);margin-bottom:12px">${esc(u.error)}</div>` : ''}
+                  ${inf?.has_update && inf.commits?.length ? `
+                    <div style="margin-bottom:12px">
+                      <div class="row-between" style="margin-bottom:8px">
+                        <span style="font-size:12.5px;font-weight:700">New Changes (${esc(inf.current_commit)} &rarr; ${esc(inf.remote_commit)})</span>
+                        <a class="hint" href="${esc(inf.repo_url)}" target="_blank" rel="noopener">View on GitHub</a>
+                      </div>
+                      <div style="display:flex;flex-direction:column;gap:6px;max-height:190px;overflow-y:auto">
+                        ${inf.commits.map(c => `
+                          <div class="row-between" style="padding:7px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--border);font-size:12.5px">
+                            <span class="truncate"><span class="code-chip" style="margin-right:6px">${esc(c.hash)}</span>${esc(c.message)}</span>
+                            <span class="hint tabular" style="flex-shrink:0">${esc((c.date || '').slice(0, 10))}</span>
+                          </div>`).join('')}
+                      </div>
+                      ${!inf.can_auto_update ? `
+                        <div class="alert-box info mt-12">
+                          <div class="row-between">
+                            <span>Running in <b>${esc(inf.runtime)}</b> mode — run on your VPS host: <code class="code-chip">sudo khqr 9</code></span>
+                            <button type="button" class="btn btn-sm" data-action="copy" data-val="sudo khqr 9">${ic('copy', 'ic-sm')}Copy</button>
+                          </div>
+                        </div>` : ''}
+                    </div>` : ''}
+                  ${u.logs ? `
+                    <div class="code-box">
+                      <div class="code-box-head"><span>Update Log</span></div>
+                      <pre>${esc(Array.isArray(u.logs) ? u.logs.join('\n') : String(u.logs))}</pre>
+                    </div>` : ''}`;
+                })()}
+              </div>
               <div class="field">
                 <label class="switch">
                   <input type="checkbox" id="cors-all" ${s.cors_origins === '*' ? 'checked' : ''}>
@@ -2580,9 +2768,9 @@
         </div>
 
         <div class="grid grid-3 mb-16">
-          <div class="card card-pad"><h3 class="card-title mb-16">${ic('key', 'ic-sm')}Token Usage</h3>${buildBars(sum.token_usage, 'token_name', 'No token traffic')}</div>
-          <div class="card card-pad"><h3 class="card-title mb-16">${ic('globe', 'ic-sm')}Country Usage</h3>${buildBars(sum.country_usage, 'country', 'No country data')}</div>
-          <div class="card card-pad"><h3 class="card-title mb-16">${ic('api', 'ic-sm')}HTTP Methods</h3>${buildBars(sum.method_usage, 'method', 'No method data')}</div>
+          <div class="card card-pad"><h3 class="card-title mb-16">${ic('key', 'ic-sm')}${esc(tr('token_usage', 'Token Usage'))}</h3>${buildBars(sum.token_usage, 'token_name', '—')}</div>
+          <div class="card card-pad"><h3 class="card-title mb-16">${ic('globe', 'ic-sm')}${esc(tr('country_usage', 'Country Usage'))}</h3>${buildBars(sum.country_usage, 'country', '—')}</div>
+          <div class="card card-pad"><h3 class="card-title mb-16">${ic('api', 'ic-sm')}${esc(tr('method_usage', 'HTTP Methods'))}</h3>${buildBars(sum.method_usage, 'method', '—')}</div>
         </div>
 
         <div class="card">
@@ -2653,7 +2841,12 @@
           { label: 'Go to Traffic Logs', kbd: '7', action: () => switchView('logs'), icon: 'logs' },
           { label: 'Add New Merchant', action: () => { state.cmdOpen = false; openMerchantModal(null); }, icon: 'plus' },
           { label: 'Toggle Dark / Light Theme', action: () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; applyThemeAndColor(); state.cmdOpen = false; render(); }, icon: 'sparkle' },
-          { label: 'Switch Language (EN / KM)', action: () => { state.cmdOpen = false; loadLang(state.lang === 'en' ? 'km' : 'en'); }, icon: 'globe' },
+          { label: 'Language: English (EN)', action: () => { state.cmdOpen = false; loadLang('en'); }, icon: 'globe' },
+          { label: 'Language: ខ្មែរ (KM)', action: () => { state.cmdOpen = false; loadLang('km'); }, icon: 'globe' },
+          { label: 'Language: 中文 (ZH)', action: () => { state.cmdOpen = false; loadLang('zh'); }, icon: 'globe' },
+          { label: 'Language: Tiếng Việt (VI)', action: () => { state.cmdOpen = false; loadLang('vi'); }, icon: 'globe' },
+          { label: 'Language: ລາວ (LO)', action: () => { state.cmdOpen = false; loadLang('lo'); }, icon: 'globe' },
+          { label: 'Check for Updates', action: () => { state.cmdOpen = false; state.settingsTab = 'cors'; switchView('settings'); runCheckUpdate(); }, icon: 'refresh' },
           { label: 'Refresh All Data', action: () => { state.cmdOpen = false; bootstrap(); }, icon: 'refresh' },
         ];
         const q = state.cmdQuery.toLowerCase();
@@ -2866,13 +3059,13 @@
 
     // Navigation metadata
     const NAV = [
-      { id: 'dashboard', icon: 'dashboard', key: 'menu_dashboard', label: 'Dashboard', sub: 'Live KPIs, server metrics & automation tasks' },
-      { id: 'ledger', icon: 'ledger', key: 'menu_ledger', label: 'Ledger', sub: 'Complete payment history, filters & exports' },
-      { id: 'merchants', icon: 'merchants', key: 'menu_merchants', label: 'Merchants', sub: 'PayWay links, Telegram alerts & webhooks' },
-      { id: 'create_qr', icon: 'qr', key: 'menu_create_qr', label: 'Test QR', sub: 'Live KHQR generator & checkout preview' },
-      { id: 'api_docs', icon: 'api', key: 'menu_api_docs', label: 'API Docs', sub: 'Endpoints, code samples & live tester' },
-      { id: 'settings', icon: 'settings', key: 'menu_settings', label: 'Settings', sub: 'Telegram bot, API keys, CORS & IP bans' },
-      { id: 'logs', icon: 'logs', key: 'menu_traffic', label: 'Traffic Logs', sub: 'API analytics, origins & security' },
+      { id: 'dashboard', icon: 'dashboard', key: 'menu_dashboard', label: 'Dashboard', subKey: 'sub_dashboard', sub: 'Live KPIs, server metrics & automation tasks' },
+      { id: 'ledger', icon: 'ledger', key: 'menu_ledger', label: 'Ledger', subKey: 'sub_ledger', sub: 'Complete payment history, filters & exports' },
+      { id: 'merchants', icon: 'merchants', key: 'menu_merchants', label: 'Merchants', subKey: 'sub_merchants', sub: 'PayWay links, Telegram alerts & webhooks' },
+      { id: 'create_qr', icon: 'qr', key: 'menu_create_qr', label: 'Test QR', subKey: 'sub_qr', sub: 'Live KHQR generator & checkout preview' },
+      { id: 'api_docs', icon: 'api', key: 'menu_api_docs', label: 'API Docs', subKey: 'sub_api_docs', sub: 'Endpoints, code samples, webhooks & live tester' },
+      { id: 'settings', icon: 'settings', key: 'menu_settings', label: 'Settings', subKey: 'sub_settings', sub: 'Telegram bot, API keys, CORS & IP bans' },
+      { id: 'logs', icon: 'logs', key: 'menu_traffic', label: 'Traffic Logs', subKey: 'sub_logs', sub: 'API analytics, origins & security' },
     ];
 
     // Main Render
@@ -2914,8 +3107,12 @@
             </nav>
             <div class="sidebar-footer">
               <div class="engine-mini" id="sidebar-engine-mini">${buildSidebarEngine()}</div>
-              ${state.pwaPrompt ? `<button type="button" class="btn btn-primary btn-sm btn-block" data-action="install-pwa">${ic('download', 'ic-sm')}Install App</button>` : ''}
-              <button class="btn btn-ghost btn-sm btn-block" style="justify-content:flex-start" data-action="logout">${ic('logout', 'ic-sm')}Sign Out</button>
+              <button type="button" class="btn btn-sm btn-block" style="justify-content:space-between;font-size:11.5px" data-action="goto-updates">
+                <span class="truncate" id="sidebar-ver-text">${state.update.info ? `${esc(state.update.info.current_version)} · ${esc(state.update.info.current_commit)}` : esc(tr('check_update', 'Check for Update'))}</span>
+                ${state.update.info?.has_update ? `<span class="badge b-warning" style="padding:1px 6px">NEW</span>` : ic('refresh', 'ic-sm')}
+              </button>
+              ${state.pwaPrompt ? `<button type="button" class="btn btn-primary btn-sm btn-block" data-action="install-pwa">${ic('download', 'ic-sm')}${esc(tr('install_app', 'Install App'))}</button>` : ''}
+              <button class="btn btn-ghost btn-sm btn-block" style="justify-content:flex-start" data-action="logout">${ic('logout', 'ic-sm')}${esc(tr('sign_out', 'Sign Out'))}</button>
             </div>
           </aside>
 
@@ -2924,12 +3121,12 @@
               <div class="topbar-left">
                 <div style="min-width:0">
                   <h1 class="topbar-title truncate">${esc(tr(curNav.key, curNav.label))}</h1>
-                  <div class="topbar-sub desktop-only truncate">${esc(curNav.sub)}</div>
+                  <div class="topbar-sub desktop-only truncate">${esc(tr(curNav.subKey, curNav.sub))}</div>
                 </div>
               </div>
               <div class="topbar-right">
                 <button class="cmd-trigger desktop-only" data-action="open-cmd">
-                  ${ic('search', 'ic-sm')}<span>Quick jump</span><span class="kbd">⌘K</span>
+                  ${ic('search', 'ic-sm')}<span>${esc(tr('quick_jump', 'Quick jump'))}</span><span class="kbd">⌘K</span>
                 </button>
                 <div class="color-picker-wrap" style="background:${esc(state.color)}" title="Accent Color">
                   <input type="color" id="accent-picker" value="${esc(state.color)}">
@@ -2939,8 +3136,14 @@
                   <button class="pill ${state.theme === 'light' ? 'active' : ''}" data-action="set-theme" data-val="light" title="Light">${ic('sun', 'ic-sm')}</button>
                   <button class="pill ${state.theme === 'glass' ? 'active' : ''}" data-action="set-theme" data-val="glass" title="Glass">${ic('sparkle', 'ic-sm')}</button>
                 </div>
-                <button class="btn btn-sm" data-action="toggle-lang" title="Switch Language">${state.lang === 'en' ? 'EN' : 'KM'}</button>
-                <button class="btn btn-ghost btn-icon" data-action="logout" title="Sign Out">${ic('logout', 'ic-sm')}</button>
+                <select class="select select-sm lang-select" style="width:108px" aria-label="Language">
+                  <option value="en" ${state.lang === 'en' ? 'selected' : ''}>🇺🇸 EN</option>
+                  <option value="km" ${state.lang === 'km' ? 'selected' : ''}>🇰🇭 ខ្មែរ</option>
+                  <option value="zh" ${state.lang === 'zh' ? 'selected' : ''}>🇨🇳 中文</option>
+                  <option value="vi" ${state.lang === 'vi' ? 'selected' : ''}>🇻🇳 VI</option>
+                  <option value="lo" ${state.lang === 'lo' ? 'selected' : ''}>🇱🇦 ລາວ</option>
+                </select>
+                <button class="btn btn-ghost btn-icon" data-action="logout" title="${esc(tr('sign_out', 'Sign Out'))}">${ic('logout', 'ic-sm')}</button>
               </div>
             </header>
             <main class="content view-anim">${viewHtml}</main>
@@ -2948,10 +3151,66 @@
         </div>
 
         <nav class="mobile-nav">
-          ${NAV.map(n => `<button class="${state.view === n.id ? 'active' : ''}" data-action="nav" data-val="${n.id}">${ic(n.icon, 'ic-sm')}<span>${esc(n.label.split(' ')[0])}</span></button>`).join('')}
+          ${NAV.map(n => { const lbl = tr(n.key, n.label); return `<button class="${state.view === n.id ? 'active' : ''}" data-action="nav" data-val="${n.id}" title="${esc(lbl)}">${ic(n.icon, 'ic-sm')}<span>${esc(lbl)}</span></button>`; }).join('')}
         </nav>`;
 
       renderModalLayer();
+    }
+
+    async function runCheckUpdate() {
+      state.update.checking = true;
+      state.update.error = null;
+      render();
+      try {
+        const res = await api('/api/v1/admin/check-update');
+        state.update.info = res;
+        state.update.checked = true;
+        if (res.error) {
+          state.update.error = res.error;
+          toast(res.error, 'warning');
+        } else if (res.has_update) {
+          toast(`Update available: ${res.behind_count} new commit(s)!`, 'warning');
+        } else {
+          toast(tr('up_to_date', 'You are on the latest version!'), 'success');
+        }
+      } catch (err) {
+        state.update.error = err.message;
+        toast(err.message, 'error');
+      } finally {
+        state.update.checking = false;
+        render();
+      }
+    }
+
+    async function runApplyUpdate() {
+      state.update.updating = true;
+      state.update.error = null;
+      state.update.logs = ['Pulling latest version from GitHub...'];
+      render();
+      try {
+        const res = await api('/api/v1/admin/apply-update', { method: 'POST' });
+        if (res.requires_host_rebuild) {
+          state.update.logs = [res.message, `Command: ${res.command}`];
+          toast(res.message, 'warning');
+          state.update.updating = false;
+          render();
+          return;
+        }
+        state.update.logs = res.logs || [res.message];
+        toast(res.message || 'Updated successfully!', 'success');
+        if (res.updated) {
+          setTimeout(() => window.location.reload(), 2200);
+        } else {
+          state.update.updating = false;
+          runCheckUpdate();
+        }
+      } catch (err) {
+        state.update.error = err.message;
+        state.update.logs = [`Error: ${err.message}`];
+        toast(err.message, 'error');
+        state.update.updating = false;
+        render();
+      }
     }
 
     // Event Delegation (ultra clean, zero memory leaks!)
@@ -2970,6 +3229,20 @@
 
       if (a === 'nav') return switchView(btn.dataset.val);
       if (a === 'logout') return logout('Logged out securely.');
+      if (a === 'goto-updates') { state.settingsTab = 'cors'; switchView('settings'); return runCheckUpdate(); }
+      if (a === 'check-update') return runCheckUpdate();
+      if (a === 'apply-update') {
+        const inf = state.update.info;
+        if (inf && !inf.can_auto_update) {
+          return copyText('sudo khqr 9', 'Copied host update command: sudo khqr 9');
+        }
+        return askConfirm({
+          title: tr('update_now', 'Update Now'),
+          message: `Pull latest changes (${inf?.current_commit || ''} → ${inf?.remote_commit || 'latest'}) and reload the server?`,
+          okText: tr('update_now', 'Update Now'),
+          onOk: () => runApplyUpdate(),
+        });
+      }
       if (a === 'install-pwa') {
         if (!state.pwaPrompt) return;
         state.pwaPrompt.prompt();
@@ -3033,6 +3306,29 @@
       // API Docs
       if (a === 'docs-endpoint') { state.docs.endpoint = btn.dataset.val; state.docs.result = null; render(); return; }
       if (a === 'docs-lang') { state.docs.langTab = btn.dataset.val; render(); return; }
+      if (a === 'docs-wh-event') { state.docs.webhookEvent = btn.dataset.val; render(); return; }
+      if (a === 'docs-wh-lang') { state.docs.webhookLang = btn.dataset.val; render(); return; }
+      if (a === 'docs-wh-ping') {
+        const url = document.getElementById('docs-wh-url')?.value.trim() || state.docs.webhookTestUrl;
+        if (!url) return toast('Enter a webhook URL first.', 'warning');
+        state.docs.webhookTestUrl = url;
+        state.docs.webhookTesting = true;
+        state.docs.webhookTestRes = null;
+        render();
+        try {
+          const r = await api('/api/v1/admin/webhook/test', { method: 'POST', json: { webhook_url: url } });
+          state.docs.webhookTestRes = r;
+          if (r.success) toast(`Webhook delivered! HTTP ${r.status_code}`, 'success');
+          else toast(`Webhook failed: ${r.error || 'HTTP ' + r.status_code}`, 'error');
+        } catch (err) {
+          state.docs.webhookTestRes = { success: false, status_code: 0, error: err.message };
+          toast(err.message, 'error');
+        } finally {
+          state.docs.webhookTesting = false;
+          render();
+        }
+        return;
+      }
       if (a === 'docs-run') {
         const d = state.docs;
         if (d.endpoint === 'verify_html' || d.endpoint === 'download_qr') {
@@ -3184,10 +3480,13 @@
         state.docs.payload = e.target.value;
       } else if (e.target.id === 'docs-inv') {
         state.docs.invoiceId = e.target.value;
+      } else if (e.target.id === 'docs-wh-url') {
+        state.docs.webhookTestUrl = e.target.value;
       }
     });
 
     document.addEventListener('change', (e) => {
+      if (e.target.classList?.contains('lang-select')) { loadLang(e.target.value); return; }
       if (e.target.id === 'toggle-live') { state.liveAuto = e.target.checked; render(); }
       else if (e.target.id === 'cors-all') { state.settings.cors_origins = e.target.checked ? '*' : ''; render(); }
       else if (e.target.id === 'qr-merchant') { state.qr.code_merchant = e.target.value; }

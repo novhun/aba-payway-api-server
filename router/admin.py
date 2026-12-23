@@ -1,5 +1,7 @@
+import asyncio
 import os
 import secrets
+import sys
 import time
 from datetime import datetime, timedelta
 from typing import Optional
@@ -1001,3 +1003,217 @@ async def delete_api_key(key_id: str, admin: str = Depends(get_current_admin)):
         await db.commit()
     invalidate_api_keys()
     return {"message": "API Key deleted"}
+
+
+# ------------------------------------------------------------------------------
+# Version Check & Safe 1-Click Self-Update Endpoints
+# ------------------------------------------------------------------------------
+_REPO_SLUG = "novhun/aba-payway-api-server"
+_REPO_URL = f"https://github.com/{_REPO_SLUG}"
+_update_lock = asyncio.Lock()
+
+
+async def _run_cmd(*args: str, timeout: float = 15.0) -> tuple:
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd=os.getcwd(),
+        )
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        return proc.returncode, stdout.decode("utf-8", "replace").strip(), stderr.decode("utf-8", "replace").strip()
+    except asyncio.TimeoutError:
+        return -1, "", "Command timed out"
+    except Exception as e:
+        return -1, "", str(e)
+
+
+async def _detect_runtime() -> str:
+    if os.path.exists("/.dockerenv"):
+        return "docker"
+    rc, out, _ = await _run_cmd("systemctl", "is-active", "aba-payway", timeout=3.0)
+    if rc == 0 and out.strip() == "active":
+        return "systemd"
+    return "local"
+
+
+async def _get_local_version_info() -> dict:
+    has_git = os.path.isdir(".git")
+    branch = "main"
+    commit = "unknown"
+    version = "v2.0.0"
+    message = ""
+    date = ""
+
+    if has_git:
+        rc, out, _ = await _run_cmd("git", "rev-parse", "--abbrev-ref", "HEAD", timeout=4.0)
+        if rc == 0 and out and out != "HEAD":
+            branch = out
+        rc, out, _ = await _run_cmd("git", "log", "-1", "--format=%h%x1f%s%x1f%cI", timeout=4.0)
+        if rc == 0 and out:
+            parts = out.split("\x1f")
+            if len(parts) >= 3:
+                commit, message, date = parts[0], parts[1], parts[2]
+        rc, out, _ = await _run_cmd("git", "describe", "--tags", "--abbrev=0", timeout=4.0)
+        if rc == 0 and out:
+            version = out
+
+    runtime = await _detect_runtime()
+    return {
+        "has_git": has_git,
+        "branch": branch,
+        "current_commit": commit,
+        "current_version": version,
+        "current_message": message,
+        "current_date": date,
+        "runtime": runtime,
+        "repo_url": _REPO_URL,
+        "can_auto_update": bool(has_git and runtime != "docker"),
+    }
+
+
+@router.get("/api/v1/admin/version")
+async def get_app_version(admin: str = Depends(get_current_admin)):
+    return await _get_local_version_info()
+
+
+@router.get("/api/v1/admin/check-update")
+async def check_for_update(admin: str = Depends(get_current_admin)):
+    info = await _get_local_version_info()
+    branch = info["branch"]
+    result = {
+        **info,
+        "has_update": False,
+        "behind_count": 0,
+        "remote_commit": info["current_commit"],
+        "remote_message": "",
+        "remote_date": "",
+        "commits": [],
+        "source": "git" if info["has_git"] else "github_api",
+        "error": None,
+    }
+
+    if info["has_git"]:
+        rc, _, err = await _run_cmd("git", "fetch", "--quiet", "origin", branch, timeout=12.0)
+        if rc == 0:
+            rc_r, r_out, _ = await _run_cmd("git", "log", "-1", "--format=%h%x1f%s%x1f%cI", f"origin/{branch}", timeout=4.0)
+            if rc_r == 0 and r_out:
+                parts = r_out.split("\x1f")
+                if len(parts) >= 3:
+                    result["remote_commit"], result["remote_message"], result["remote_date"] = parts[0], parts[1], parts[2]
+
+            rc_c, c_out, _ = await _run_cmd("git", "rev-list", "--count", f"HEAD..origin/{branch}", timeout=4.0)
+            if rc_c == 0 and c_out.isdigit():
+                behind = int(c_out)
+                result["behind_count"] = behind
+                result["has_update"] = behind > 0
+
+            if result["has_update"]:
+                rc_l, l_out, _ = await _run_cmd(
+                    "git", "log", "--max-count=10", "--format=%h%x1f%s%x1f%cI", f"HEAD..origin/{branch}", timeout=4.0
+                )
+                if rc_l == 0 and l_out:
+                    for line in l_out.splitlines():
+                        parts = line.split("\x1f")
+                        if len(parts) >= 3:
+                            result["commits"].append({"hash": parts[0], "message": parts[1], "date": parts[2]})
+            return result
+        else:
+            result["error"] = f"git fetch failed: {err}" if err else "git fetch failed"
+
+    # Fallback: check latest commit via public GitHub API
+    try:
+        async with httpx.AsyncClient(timeout=8.0, headers={"Accept": "application/vnd.github+json"}) as client:
+            res = await client.get(f"https://api.github.com/repos/{_REPO_SLUG}/commits/{branch}")
+            if res.status_code == 200:
+                data = res.json()
+                sha = (data.get("sha") or "")[:7]
+                commit_obj = data.get("commit") or {}
+                result["source"] = "github_api"
+                result["remote_commit"] = sha
+                result["remote_message"] = (commit_obj.get("message") or "").splitlines()[0]
+                result["remote_date"] = (commit_obj.get("committer") or {}).get("date", "")
+                if sha and info["current_commit"] != "unknown" and sha != info["current_commit"]:
+                    result["has_update"] = True
+                    result["behind_count"] = 1
+                    result["commits"] = [{"hash": sha, "message": result["remote_message"], "date": result["remote_date"]}]
+                result["error"] = None
+            elif not result["error"]:
+                result["error"] = f"GitHub API returned HTTP {res.status_code}"
+    except Exception as e:
+        if not result["error"]:
+            result["error"] = str(e)
+
+    return result
+
+
+async def _delayed_systemd_restart():
+    await asyncio.sleep(1.5)
+    await _run_cmd("systemctl", "restart", "aba-payway", timeout=10.0)
+
+
+@router.post("/api/v1/admin/apply-update")
+async def apply_app_update(admin: str = Depends(get_current_admin)):
+    if _update_lock.locked():
+        raise HTTPException(status_code=409, detail="An update is already running.")
+
+    async with _update_lock:
+        info = await _get_local_version_info()
+        if info["runtime"] == "docker" or not info["has_git"]:
+            return {
+                "ok": False,
+                "requires_host_rebuild": True,
+                "message": "Container/non-git deployment cannot self-update. Run 'sudo khqr 9' (or 'sudo bash host.sh --update') on the VPS host.",
+                "command": "sudo khqr 9",
+            }
+
+        branch = info["branch"]
+        old_commit = info["current_commit"]
+        logs = []
+
+        rc, out, err = await _run_cmd("git", "fetch", "origin", branch, timeout=20.0)
+        if rc != 0:
+            raise HTTPException(status_code=500, detail=f"git fetch failed: {err or out}")
+        logs.append(f"Fetched origin/{branch}")
+
+        rc, out, err = await _run_cmd("git", "pull", "--ff-only", "origin", branch, timeout=30.0)
+        if rc != 0:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Cannot fast-forward (local uncommitted edits or diverged branch): {err or out}",
+            )
+        logs.append(out or "Repository updated.")
+
+        _, new_commit, _ = await _run_cmd("git", "rev-parse", "--short", "HEAD", timeout=4.0)
+        deps_updated = False
+        if old_commit and new_commit and old_commit != new_commit:
+            rc_d, changed, _ = await _run_cmd("git", "diff", "--name-only", old_commit, new_commit, timeout=5.0)
+            if rc_d == 0 and "requirements.txt" in changed.splitlines():
+                logs.append("requirements.txt changed — installing updated dependencies...")
+                rc_p, _, err_p = await _run_cmd(
+                    sys.executable, "-m", "pip", "install", "-q", "-r", "requirements.txt", timeout=180.0
+                )
+                if rc_p != 0:
+                    raise HTTPException(status_code=500, detail=f"pip install failed: {err_p}")
+                deps_updated = True
+                logs.append("Dependencies updated.")
+
+        restarting = False
+        if info["runtime"] == "systemd":
+            restarting = True
+            logs.append("Restarting aba-payway service...")
+            asyncio.create_task(_delayed_systemd_restart())
+        else:
+            logs.append("Done. Reloading server & UI...")
+
+        return {
+            "ok": True,
+            "old_commit": old_commit,
+            "new_commit": new_commit,
+            "updated": old_commit != new_commit,
+            "deps_updated": deps_updated,
+            "restarting": restarting,
+            "logs": logs,
+            "message": "Update applied successfully!" if old_commit != new_commit else "Already on the latest version.",
+        }

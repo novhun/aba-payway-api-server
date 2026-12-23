@@ -1,4 +1,4 @@
-const CACHE_NAME = 'payway-admin-v1';
+const CACHE_NAME = 'payway-admin-v2';
 const STATIC_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -10,6 +10,9 @@ const STATIC_ASSETS = [
   '/assets/fonts/KantumruyPro-Regular.ttf',
   '/assets/lang/en.json',
   '/assets/lang/km.json',
+  '/assets/lang/zh.json',
+  '/assets/lang/vi.json',
+  '/assets/lang/lo.json',
 ];
 
 self.addEventListener('install', (event) => {
