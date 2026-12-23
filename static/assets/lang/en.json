@@ -473,5 +473,6 @@
   "recover_cli_hint": "CLI recovery:",
   "save_login_path_btn": "Save Login Path",
   "random_path_generated": "Generated path:",
-  "random_port_msg": "Random port ready:"
+  "random_port_msg": "Random port ready:",
+  "open_firewall_btn": "Open Firewall"
 }

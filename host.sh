@@ -743,27 +743,121 @@ configure_env() {
     copy_to_clipboard "$ADMIN_PASS" || true
 }
 
-# Configure Firewall (Skips if rules already active)
-configure_firewall() {
-    if ! command -v ufw &> /dev/null; then
-        echo -e "${YELLOW}UFW not installed, skipping firewall setup.${NC}"
-        return 0
+# Open a TCP port across UFW, firewalld, and iptables automatically
+open_firewall_port() {
+    local target_port="${1:-$(get_app_port)}"
+    if ! [[ "$target_port" =~ ^[0-9]+$ ]] || [ "$target_port" -lt 1 ] || [ "$target_port" -gt 65535 ]; then
+        echo -e "${RED}❌ Invalid port number: ${target_port}${NC}"
+        return 1
     fi
 
+    local opened_any=0
+
+    # 1. UFW (Ubuntu / Debian)
+    if command -v ufw >/dev/null 2>&1; then
+        echo -e "${BLUE}🛡️  Opening port ${BOLD}${target_port}/tcp${NC}${BLUE} in UFW firewall...${NC}"
+        ufw allow 22/tcp comment 'SSH' >/dev/null 2>&1 || true
+        ufw allow 80/tcp comment 'HTTP' >/dev/null 2>&1 || true
+        ufw allow 443/tcp comment 'HTTPS' >/dev/null 2>&1 || true
+        ufw allow "${target_port}/tcp" comment 'KHQR PAY API' >/dev/null 2>&1 || true
+        ufw allow "${target_port}/tcp" >/dev/null 2>&1 || true
+        if ! ufw status 2>/dev/null | grep -qi "Status: active"; then
+            ufw --force enable >/dev/null 2>&1 || true
+        fi
+        ufw reload >/dev/null 2>&1 || true
+        if ufw status 2>/dev/null | grep -qE "(^|[[:space:]])${target_port}(/tcp)?[[:space:]]+ALLOW"; then
+            echo -e "${GREEN}✅ UFW firewall opened: ${BOLD}${target_port}/tcp${NC}"
+            opened_any=1
+        fi
+    fi
+
+    # 2. firewalld (CentOS / Rocky / AlmaLinux / Fedora)
+    if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
+        echo -e "${BLUE}🛡️  Opening port ${BOLD}${target_port}/tcp${NC}${BLUE} in firewalld...${NC}"
+        firewall-cmd --permanent --add-port=80/tcp >/dev/null 2>&1 || true
+        firewall-cmd --permanent --add-port=443/tcp >/dev/null 2>&1 || true
+        firewall-cmd --permanent --add-port="${target_port}/tcp" >/dev/null 2>&1 || true
+        firewall-cmd --reload >/dev/null 2>&1 || true
+        echo -e "${GREEN}✅ firewalld opened: ${BOLD}${target_port}/tcp${NC}"
+        opened_any=1
+    fi
+
+    # 3. iptables fallback (if neither UFW nor firewalld opened the port)
+    if [ "$opened_any" -eq 0 ] && command -v iptables >/dev/null 2>&1; then
+        echo -e "${BLUE}🛡️  Opening port ${BOLD}${target_port}/tcp${NC}${BLUE} in iptables...${NC}"
+        if ! iptables -C INPUT -p tcp --dport "$target_port" -j ACCEPT >/dev/null 2>&1; then
+            iptables -I INPUT -p tcp --dport "$target_port" -j ACCEPT >/dev/null 2>&1 || true
+        fi
+        if command -v netfilter-persistent >/dev/null 2>&1; then
+            netfilter-persistent save >/dev/null 2>&1 || true
+        elif command -v iptables-save >/dev/null 2>&1 && [ -d /etc/iptables ]; then
+            iptables-save > /etc/iptables/rules.v4 2>/dev/null || true
+        fi
+        echo -e "${GREEN}✅ iptables rule added: ${BOLD}${target_port}/tcp${NC}"
+        opened_any=1
+    fi
+
+    if [ "$opened_any" -eq 0 ]; then
+        echo -e "${YELLOW}⚠️ No active host firewall tool found (ufw/firewalld/iptables).${NC}"
+    fi
+    echo -e "${CYAN}ℹ️  Cloud VPS note (DigitalOcean/AWS/GCP/Oracle): also allow TCP ${target_port} in your Cloud Firewall / Security Group if blocked externally.${NC}"
+}
+
+# Configure Firewall for the active app port
+configure_firewall() {
     local app_port
     app_port="$(get_app_port)"
-    if ufw status | grep -q "${app_port}/tcp.*ALLOW"; then
-        echo -e "${GREEN}✅ Firewall rules already configured (Port ${app_port}). Skipping.${NC}"
+    open_firewall_port "$app_port"
+}
+
+# Switch active host port (number or 'random'), open firewall, update service, and verify
+set_host_port_cli() {
+    check_root
+    ensure_project_files
+    local requested="${1:-}"
+    if [ -z "$requested" ]; then
+        echo -e "Current PORT: ${YELLOW}$(get_app_port)${NC}"
+        echo -e "Usage: ${CYAN}sudo khqr port <1-65535|random>${NC}"
         return 0
     fi
 
-    echo -e "\n${BLUE}🛡️  Configuring UFW Firewall...${NC}"
-    ufw allow 22/tcp comment 'SSH' >/dev/null 2>&1 || true
-    ufw allow 80/tcp comment 'HTTP' >/dev/null 2>&1 || true
-    ufw allow 443/tcp comment 'HTTPS' >/dev/null 2>&1 || true
-    ufw allow "${app_port}/tcp" comment 'KHQR PAY API' >/dev/null 2>&1 || true
-    ufw --force enable >/dev/null 2>&1 || true
-    echo -e "${GREEN}✅ Firewall rules updated (Ports 22, 80, 443, ${app_port} allowed).${NC}"
+    local old_port
+    old_port="$(get_app_port)"
+    local new_port="$requested"
+    if [ "$requested" = "random" ]; then
+        new_port="$(pick_random_port)"
+    fi
+    if ! [[ "$new_port" =~ ^[0-9]+$ ]] || [ "$new_port" -lt 1 ] || [ "$new_port" -gt 65535 ]; then
+        echo -e "${RED}❌ Invalid port: ${new_port}${NC}"
+        return 1
+    fi
+
+    SELECTED_PORT="$new_port"
+    set_env_var "PORT" "$new_port"
+    echo -e "${GREEN}✅ Updated PORT in .env: ${old_port} → ${BOLD}${new_port}${NC}"
+
+    # Auto-open new port in firewall (UFW / firewalld / iptables)
+    open_firewall_port "$new_port"
+
+    # Restart/update active service on new port
+    cd "$APP_DIR"
+    if command -v docker >/dev/null 2>&1 && [ -f "$APP_DIR/docker-compose.yml" ] && [ -n "$(docker compose ps -a -q payway-api 2>/dev/null)" ]; then
+        echo -e "${BLUE}🐳 Recreating Docker container on port ${new_port}...${NC}"
+        docker compose up -d --force-recreate
+    elif [ -f "/etc/systemd/system/aba-payway.service" ]; then
+        echo -e "${BLUE}⚙️  Updating Systemd service ExecStart to port ${new_port}...${NC}"
+        sed -i -E "s/--port [0-9]+/--port ${new_port}/g" /etc/systemd/system/aba-payway.service
+        systemctl daemon-reload
+        systemctl restart aba-payway
+    fi
+
+    sleep 2
+    if curl -s --max-time 4 "http://127.0.0.1:${new_port}/status" >/dev/null 2>&1; then
+        echo -e "${GREEN}✅ Service responding on port ${new_port}!${NC}"
+    else
+        echo -e "${YELLOW}⚠️ Service did not respond on 127.0.0.1:${new_port}/status yet. Check logs: sudo khqr 8${NC}"
+    fi
+    print_deployment_info "Port Updated (${new_port})"
 }
 
 # Install global 'khqr' CLI command (/usr/local/bin, /opt/homebrew/bin, or ~/.local/bin)
@@ -1039,15 +1133,23 @@ update_source_code() {
 
     echo -e "${GREEN}✅ Latest code pulled successfully.${NC}"
 
-    # Auto-detect whether to rebuild Docker or reload Systemd
+    # Auto-detect whether to rebuild Docker or reload Systemd (and always sync firewall + port!)
+    local app_port
+    app_port="$(get_app_port)"
+    configure_firewall
+
     if command -v docker &>/dev/null && [ "$(docker compose ps -q payway-api 2>/dev/null)" ]; then
-        echo -e "${BLUE}🐳 Rebuilding Docker container with latest changes...${NC}"
+        echo -e "${BLUE}🐳 Rebuilding Docker container with latest changes (port ${app_port})...${NC}"
         docker compose down --remove-orphans >/dev/null 2>&1 || true
         docker compose up -d --build
         echo -e "${GREEN}✅ Docker container updated and restarted!${NC}"
         docker compose ps
     elif systemctl is-active --quiet aba-payway 2>/dev/null; then
-        echo -e "${BLUE}🐍 Updating Python dependencies and restarting Systemd service...${NC}"
+        echo -e "${BLUE}🐍 Updating Python dependencies, syncing port ${app_port}, and restarting Systemd service...${NC}"
+        if [ -f "/etc/systemd/system/aba-payway.service" ]; then
+            sed -i -E "s/--port [0-9]+/--port ${app_port}/g" /etc/systemd/system/aba-payway.service
+            systemctl daemon-reload
+        fi
         source "$APP_DIR/venv/bin/activate"
         pip install -r "$APP_DIR/requirements.txt"
         playwright install chromium 2>/dev/null || true
@@ -1711,6 +1813,8 @@ print_help() {
     echo -e "  ${GREEN}khqr 16${NC} | admins, admin-list List all database admin users"
     echo -e "  ${GREEN}khqr 17${NC} | uninstall        Full system uninstall (Docker, Systemd, Nginx, CLI & data)"
     echo -e "  ${GREEN}khqr login-path [mode]${NC}     View or change admin login path (show|default|random|/path)"
+    echo -e "  ${GREEN}khqr port <num|random>${NC}     Change host port, auto-open firewall & restart service"
+    echo -e "  ${GREEN}khqr open-port [num]${NC}       Open active/specified port in UFW/firewalld/iptables"
     echo -e "  ${GREEN}khqr delete-admin <u>${NC}      Delete an admin user from database"
     echo -e "  ${GREEN}khqr start${NC}                 Start deployed service"
     echo -e "  ${GREEN}khqr auto-docker${NC}           Non-interactive auto deploy (Docker + Auto DB)"
@@ -1837,6 +1941,16 @@ case "$cmd" in
         ;;
     login-path|--login-path-cmd)
         manage_login_path_cli "${arg2:-show}"
+        exit 0
+        ;;
+    port|--set-port)
+        set_host_port_cli "${arg2:-}"
+        exit 0
+        ;;
+    open-port|firewall|--open-port)
+        check_root
+        ensure_project_files
+        open_firewall_port "${arg2:-$(get_app_port)}"
         exit 0
         ;;
     delete-admin|admin-delete|--delete-admin)

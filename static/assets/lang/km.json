@@ -473,5 +473,6 @@
   "recover_cli_hint": "សង្គ្រោះតាម CLI:",
   "save_login_path_btn": "រក្សាទុកផ្លូវ Login",
   "random_path_generated": "បានបង្កើតផ្លូវ:",
-  "random_port_msg": "Port ចៃដន្យរួចរាល់:"
+  "random_port_msg": "Port ចៃដន្យរួចរាល់:",
+  "open_firewall_btn": "បើក Firewall"
 }

@@ -473,5 +473,6 @@
   "recover_cli_hint": "CLI 找回:",
   "save_login_path_btn": "保存登录路径",
   "random_path_generated": "已生成路径:",
-  "random_port_msg": "随机端口已就绪:"
+  "random_port_msg": "随机端口已就绪:",
+  "open_firewall_btn": "放行防火墙"
 }

@@ -473,5 +473,6 @@
   "recover_cli_hint": "ກູ້ຄືນຜ່ານ CLI:",
   "save_login_path_btn": "ບັນທຶກເສັ້ນທາງ",
   "random_path_generated": "ສ້າງເສັ້ນທາງແລ້ວ:",
-  "random_port_msg": "Port ສຸ່ມພ້ອມແລ້ວ:"
+  "random_port_msg": "Port ສຸ່ມພ້ອມແລ້ວ:",
+  "open_firewall_btn": "ເປີດ Firewall"
 }

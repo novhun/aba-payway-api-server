@@ -473,5 +473,6 @@
   "recover_cli_hint": "Khôi phục CLI:",
   "save_login_path_btn": "Lưu đường dẫn",
   "random_path_generated": "Đã tạo đường dẫn:",
-  "random_port_msg": "Cổng ngẫu nhiên sẵn sàng:"
+  "random_port_msg": "Cổng ngẫu nhiên sẵn sàng:",
+  "open_firewall_btn": "Mở Firewall"
 }

@@ -737,11 +737,68 @@ async def generate_admin_login_path_api(user: dict = Depends(get_current_admin_u
     return {"random_path": generate_random_login_path()}
 
 
+class PortFirewallRequest(BaseModel):
+    port: Optional[int] = None
+
+
 @router.post("/api/v1/admin/port/random", tags=["Admin — Auth & Security"])
 async def generate_random_host_port(user: dict = Depends(get_current_admin_user)):
     _require_full_access(user)
     p = pick_random_free_port()
-    return {"port": p, "command": f"sudo bash host.sh --auto --port={p}"}
+    return {"port": p, "command": f"sudo khqr port {p}"}
+
+
+@router.post("/api/v1/admin/port/open-firewall", tags=["Admin — Auth & Security"])
+async def open_firewall_port_api(payload: PortFirewallRequest, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
+    port = int(payload.port or os.getenv("PORT", "8000") or 8000)
+    if port < 1 or port > 65535:
+        raise HTTPException(status_code=400, detail="Port must be between 1 and 65535.")
+
+    runtime = await _detect_runtime()
+    is_linux_root = sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() == 0
+    if runtime == "docker" or not is_linux_root:
+        cmd = f"sudo khqr open-port {port}"
+        return {
+            "ok": False,
+            "requires_host_cmd": True,
+            "port": port,
+            "command": cmd,
+            "message": f"Run '{cmd}' on your VPS host to open TCP {port} in UFW/firewalld/iptables.",
+        }
+
+    logs = []
+    opened = False
+    rc_u, _, _ = await _run_cmd("which", "ufw", timeout=4.0)
+    if rc_u == 0:
+        await _run_cmd("ufw", "allow", "22/tcp", timeout=5.0)
+        await _run_cmd("ufw", "allow", f"{port}/tcp", timeout=5.0)
+        await _run_cmd("ufw", "reload", timeout=8.0)
+        logs.append(f"UFW opened TCP {port}.")
+        opened = True
+
+    rc_f, _, _ = await _run_cmd("which", "firewall-cmd", timeout=4.0)
+    if rc_f == 0:
+        rc_act, out_act, _ = await _run_cmd("systemctl", "is-active", "firewalld", timeout=3.0)
+        if rc_act == 0 and out_act.strip() == "active":
+            await _run_cmd("firewall-cmd", "--permanent", f"--add-port={port}/tcp", timeout=8.0)
+            await _run_cmd("firewall-cmd", "--reload", timeout=8.0)
+            logs.append(f"firewalld opened TCP {port}.")
+            opened = True
+
+    if not opened:
+        rc_i, _, _ = await _run_cmd("which", "iptables", timeout=4.0)
+        if rc_i == 0:
+            await _run_cmd("iptables", "-I", "INPUT", "-p", "tcp", "--dport", str(port), "-j", "ACCEPT", timeout=5.0)
+            logs.append(f"iptables rule added for TCP {port}.")
+            opened = True
+
+    return {
+        "ok": opened,
+        "port": port,
+        "logs": logs,
+        "message": f"Port {port}/tcp opened in firewall!" if opened else f"No active firewall tool found. Run: sudo khqr open-port {port}",
+    }
 
 
 @router.api_route("/", methods=["GET", "HEAD"], response_class=FileResponse, include_in_schema=False)

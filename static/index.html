@@ -3179,12 +3179,15 @@
                   <div class="field" style="margin:0">
                     <label class="label">
                       <span>${esc(tr('host_port_label', 'Host Port (Server / VPS)'))}</span>
-                      <button type="button" class="btn btn-sm btn-ghost" data-action="gen-random-port">${ic('bolt', 'ic-sm')}${esc(tr('random_port_btn', 'Random Port'))}</button>
+                      <div class="row" style="gap:4px">
+                        <button type="button" class="btn btn-sm btn-ghost" data-action="gen-random-port">${ic('bolt', 'ic-sm')}${esc(tr('random_port_btn', 'Random Port'))}</button>
+                        <button type="button" class="btn btn-sm btn-ghost" data-action="open-firewall-port">${ic('shield', 'ic-sm')}${esc(tr('open_firewall_btn', 'Open Firewall'))}</button>
+                      </div>
                     </label>
                     <div class="row" style="gap:6px">
                       <span class="code-chip" style="flex:1;justify-content:space-between">
-                        <span>${esc(state.randomPortResult ? String(state.randomPortResult.port) : String(state.domainInfo?.port || 8000))}</span>
-                        <button type="button" class="copy-btn" data-action="copy" data-val="${esc(state.randomPortResult ? state.randomPortResult.command : `sudo bash host.sh --auto --port=${state.domainInfo?.port || 8000}`)}">${ic('copy', 'ic-sm')}</button>
+                        <span>${esc(state.randomPortResult ? `${state.randomPortResult.port} — ${state.randomPortResult.command}` : String(state.domainInfo?.port || 8000))}</span>
+                        <button type="button" class="copy-btn" data-action="copy" data-val="${esc(state.randomPortResult ? state.randomPortResult.command : `sudo khqr port ${state.domainInfo?.port || 8000}`)}">${ic('copy', 'ic-sm')}</button>
                       </span>
                     </div>
                   </div>
@@ -4755,6 +4758,15 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
           state.randomPortResult = r;
           render();
           copyText(r.command, `${tr('random_port_msg', 'Random port ready:')} ${r.port} (CLI copied!)`);
+        } catch (err) { toast(err.message, 'error'); }
+        return;
+      }
+      if (a === 'open-firewall-port') {
+        const port = state.randomPortResult?.port || state.domainInfo?.port || 8000;
+        try {
+          const r = await api('/api/v1/admin/port/open-firewall', { method: 'POST', json: { port } });
+          if (r.requires_host_cmd) copyText(r.command, r.message);
+          else toast(r.message, r.ok ? 'success' : 'error');
         } catch (err) { toast(err.message, 'error'); }
         return;
       }
