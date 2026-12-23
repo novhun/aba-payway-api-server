@@ -2617,13 +2617,13 @@
       if (state.confirm) {
         const c = state.confirm;
         existing.innerHTML = `
-          <div class="modal-backdrop" data-action="close-confirm">
-            <div class="modal-panel sm" onclick="event.stopPropagation()">
-              <div class="modal-head"><h3 class="modal-title">${esc(c.title)}</h3><button class="btn btn-ghost btn-icon-sm" data-action="close-confirm">${ic('x', 'ic-sm')}</button></div>
+          <div class="modal-backdrop" data-backdrop="confirm">
+            <div class="modal-panel sm">
+              <div class="modal-head"><h3 class="modal-title">${esc(c.title)}</h3><button type="button" class="btn btn-ghost btn-icon-sm" data-action="close-confirm">${ic('x', 'ic-sm')}</button></div>
               <div class="modal-body" style="color:var(--text-2)">${esc(c.message)}</div>
               <div class="modal-foot">
-                <button class="btn" data-action="close-confirm">Cancel</button>
-                <button class="btn ${c.danger ? 'btn-danger' : 'btn-primary'}" data-action="exec-confirm">${esc(c.okText)}</button>
+                <button type="button" class="btn" data-action="close-confirm">Cancel</button>
+                <button type="button" class="btn ${c.danger ? 'btn-danger' : 'btn-primary'}" data-action="exec-confirm">${esc(c.okText)}</button>
               </div>
             </div>
           </div>`;
@@ -2648,15 +2648,15 @@
         const filtered = cmds.filter(c => c.label.toLowerCase().includes(q));
         window.__cmds = filtered;
         existing.innerHTML = `
-          <div class="modal-backdrop" data-action="close-cmd">
-            <div class="modal-panel sm" onclick="event.stopPropagation()">
+          <div class="modal-backdrop" data-backdrop="cmd">
+            <div class="modal-panel sm">
               <div class="modal-body" style="padding:16px">
                 <div class="input-icon-wrap">
                   ${ic('search', 'ic-sm')}
                   <input class="input" id="cmd-input" value="${esc(state.cmdQuery)}" placeholder="Jump to page or action..." autofocus>
                 </div>
                 <div class="cmd-list">
-                  ${filtered.map((c, idx) => `<button class="cmd-item" data-action="run-cmd" data-idx="${idx}"><span style="display:flex;align-items:center;gap:10px">${ic(c.icon, 'ic-sm')}${esc(c.label)}</span>${c.kbd ? `<span class="kbd">${c.kbd}</span>` : ''}</button>`).join('')}
+                  ${filtered.map((c, idx) => `<button type="button" class="cmd-item" data-action="run-cmd" data-idx="${idx}"><span style="display:flex;align-items:center;gap:10px">${ic(c.icon, 'ic-sm')}${esc(c.label)}</span>${c.kbd ? `<span class="kbd">${c.kbd}</span>` : ''}</button>`).join('')}
                 </div>
               </div>
             </div>
@@ -2671,11 +2671,11 @@
         const m = state.modal.data || { code_merchant: '', name: '', description: '', merchant_logo_url: '', payment_link_khr: '', payment_link_usd: '', telegram_chat_id: '', webhook_url: '', status: 'ACTIVE' };
         const isEdit = Boolean(state.modal.data);
         existing.innerHTML = `
-          <div class="modal-backdrop" data-action="close-modal">
-            <div class="modal-panel" onclick="event.stopPropagation()">
+          <div class="modal-backdrop" data-backdrop="modal">
+            <div class="modal-panel">
               <div class="modal-head">
                 <h3 class="modal-title">${isEdit ? 'Edit Merchant' : 'Add New Merchant'}</h3>
-                <button class="btn btn-ghost btn-icon-sm" data-action="close-modal">${ic('x', 'ic-sm')}</button>
+                <button type="button" class="btn btn-ghost btn-icon-sm" data-action="close-modal">${ic('x', 'ic-sm')}</button>
               </div>
               <form id="merchant-form">
                 <div class="modal-body">
@@ -2719,11 +2719,11 @@
         const k = state.modal.data || { name: '', description: '', status: 'ACTIVE' };
         const isEdit = Boolean(state.modal.data);
         existing.innerHTML = `
-          <div class="modal-backdrop" data-action="close-modal">
-            <div class="modal-panel sm" onclick="event.stopPropagation()">
+          <div class="modal-backdrop" data-backdrop="modal">
+            <div class="modal-panel sm">
               <div class="modal-head">
                 <h3 class="modal-title">${isEdit ? 'Edit API Key' : 'Create API Key'}</h3>
-                <button class="btn btn-ghost btn-icon-sm" data-action="close-modal">${ic('x', 'ic-sm')}</button>
+                <button type="button" class="btn btn-ghost btn-icon-sm" data-action="close-modal">${ic('x', 'ic-sm')}</button>
               </div>
               <form id="apikey-form">
                 <div class="modal-body">
@@ -2744,18 +2744,18 @@
       if (state.modal.type === 'verify') {
         const id = state.modal.id;
         existing.innerHTML = `
-          <div class="modal-backdrop" data-action="close-modal">
-            <div class="modal-panel sm" onclick="event.stopPropagation()">
+          <div class="modal-backdrop" data-backdrop="modal">
+            <div class="modal-panel sm">
               <div class="modal-head">
                 <h3 class="modal-title">Payment Preview · #${esc(id)}</h3>
-                <button class="btn btn-ghost btn-icon-sm" data-action="close-modal">${ic('x', 'ic-sm')}</button>
+                <button type="button" class="btn btn-ghost btn-icon-sm" data-action="close-modal">${ic('x', 'ic-sm')}</button>
               </div>
               <div class="modal-body" style="padding:14px">
                 <div class="phone-screen" style="height:470px"><iframe src="/api/v1/payment/qr-code/verify/${esc(id)}"></iframe></div>
               </div>
               <div class="modal-foot">
                 <a class="btn btn-sm" href="/api/v1/payment/qr-code/verify/${esc(id)}" target="_blank" rel="noopener">${ic('ext', 'ic-sm')}Open Full</a>
-                <button class="btn btn-primary btn-sm" data-action="close-modal">Done</button>
+                <button type="button" class="btn btn-primary btn-sm" data-action="close-modal">Done</button>
               </div>
             </div>
           </div>`;
@@ -2943,6 +2943,14 @@
 
     // Event Delegation (ultra clean, zero memory leaks!)
     document.addEventListener('click', async (e) => {
+      if (e.target.dataset && e.target.dataset.backdrop) {
+        const bd = e.target.dataset.backdrop;
+        if (bd === 'confirm') state.confirm = null;
+        else if (bd === 'cmd') state.cmdOpen = false;
+        else if (bd === 'modal') state.modal = null;
+        renderModalLayer();
+        return;
+      }
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
       const a = btn.dataset.action;

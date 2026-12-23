@@ -104,6 +104,7 @@ aba-payway-api-single-store/
 │   ├── telegram_service.py     # Telegram bot notifications & auto-connect poller
 │   └── webhook_service.py      # Merchant payment webhook callback delivery
 ├── host.sh                     # All-in-one VPS auto-deploy & manager script
+├── khqr                        # Global CLI launcher (khqr 0..14 / named commands)
 ├── run.sh                      # Local dev venv & Uvicorn launcher
 └── static/                     # Web dashboard assets (UI v1 only)
     ├── index.html              # Zero-dependency Admin Command Center SPA
@@ -363,17 +364,30 @@ sudo bash host.sh --auto
 
 > **Tip**: Run `sudo bash host.sh` (without `--auto`) to open the interactive VPS Manager menu.
 
-### CLI Shortcuts
+### Full `khqr` CLI Reference
 
-| Command                                | Description                                                                                         |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `sudo bash host.sh --auto`           | Non-interactive **Docker** auto-deploy + auto-generated Admin password (copied to clipboard)  |
-| `sudo bash host.sh --auto-native`    | Non-interactive **Native VPS** (Python venv + Systemd) auto-deploy + generated Admin password |
-| `sudo bash host.sh --reset-password` | Generate a new strong `ADMIN_PASSWORD`, save to `.env`, copy to clipboard, and restart service  |
-| `sudo bash host.sh --update`         | `git pull` latest code and auto-rebuild/restart Docker or Systemd                                 |
-| `sudo bash host.sh --db`             | Switch database (SQLite / PostgreSQL / MySQL)                                                       |
-| `sudo bash host.sh --token <PAT>`    | Configure GitHub Personal Access Token for private repos                                            |
-| `bash host.sh --help`                | Show all CLI options                                                                                |
+After running `host.sh` deploy/update (or `sudo bash host.sh install`), you can run **`khqr`** from anywhere — using **numbers**, **short words**, or **interactive menu**:
+
+| Command | Aliases | Description |
+| --- | --- | --- |
+| `khqr` | — | Open interactive manager menu (`0`–`14`) |
+| `khqr 0` | `khqr help`, `--help` | Show full CLI command list |
+| `khqr 1` | `khqr docker`, `-d` | Deploy with Docker & Docker Compose |
+| `khqr 2` | `khqr native`, `khqr vps` | Deploy real on VPS (Python venv + Systemd) |
+| `khqr 3` | `khqr git`, `khqr token [PAT]` | Git Login & PAT Token setup |
+| `khqr 4` | `khqr db`, `khqr database` | Change database (SQLite / PostgreSQL / MySQL) |
+| `khqr 5` | `khqr ssl`, `khqr nginx` | Setup domain + Nginx + Free SSL (HTTPS) |
+| `khqr 6` | `khqr restart` | Restart service (Docker or Systemd) |
+| `khqr 7` | `khqr stop` | Stop service (Docker or Systemd) |
+| `khqr 8` | `khqr logs` | View live logs (Docker or Systemd) |
+| `khqr 9` | `khqr update`, `khqr pull` | `git pull` latest code & rebuild/restart |
+| `khqr 10` | `khqr status`, `khqr health` | Check system, packages, service & `/status` API |
+| `khqr 11` | `khqr password`, `khqr pass` | Generate new strong `ADMIN_PASSWORD`, copy & restart |
+| `khqr 12` | `khqr auto`, `-a` | Non-interactive Docker auto-deploy + generated password |
+| `khqr 13` | `khqr info`, `khqr creds` | Show URLs & Admin credentials (+ copy password) |
+| `khqr 14` | `khqr install` | Install global `khqr` command to `/usr/local/bin/khqr` |
+| `khqr start` | `--start` | Start deployed service |
+| `khqr auto-native` | `--auto-native` | Non-interactive Native VPS (Systemd) auto-deploy |
 
 **Features of `host.sh`**:
 

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# KHQR / ABA PayWay CLI Launcher
+# Usage: khqr | khqr 0..14 | khqr <command>
+# ==============================================================================
+
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [ -f "$SCRIPT_DIR/host.sh" ]; then
+    HOST_SCRIPT="$SCRIPT_DIR/host.sh"
+elif [ -f "/opt/aba-payway/host.sh" ]; then
+    HOST_SCRIPT="/opt/aba-payway/host.sh"
+elif [ -f "./host.sh" ]; then
+    HOST_SCRIPT="./host.sh"
+else
+    echo "Error: host.sh not found in $SCRIPT_DIR, /opt/aba-payway, or current directory."
+    exit 1
+fi
+
+exec bash "$HOST_SCRIPT" "$@"

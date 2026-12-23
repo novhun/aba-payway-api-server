@@ -562,6 +562,38 @@ configure_firewall() {
     echo -e "${GREEN}✅ Firewall rules updated (Ports 22, 80, 443, 8000 allowed).${NC}"
 }
 
+# Install global 'khqr' CLI command (/usr/local/bin/khqr)
+install_khqr_cli() {
+    local target="/usr/local/bin/khqr"
+    if [ "$EUID" -ne 0 ] && [ ! -w "/usr/local/bin" ]; then
+        echo -e "${YELLOW}⚠️ Need root to install $target. Run: ${CYAN}sudo bash host.sh install${NC}"
+        return 1
+    fi
+
+    mkdir -p /usr/local/bin
+    if [ -f "$APP_DIR/khqr" ]; then
+        chmod +x "$APP_DIR/khqr"
+    fi
+    chmod +x "$APP_DIR/host.sh"
+
+    cat > "$target" <<EOF
+#!/usr/bin/env bash
+# Global KHQR PayWay CLI Launcher
+HOST_SCRIPT="$APP_DIR/host.sh"
+if [ ! -f "\$HOST_SCRIPT" ]; then
+    HOST_SCRIPT="/opt/aba-payway/host.sh"
+fi
+if [ ! -f "\$HOST_SCRIPT" ]; then
+    echo "Error: host.sh not found at $APP_DIR or /opt/aba-payway"
+    exit 1
+fi
+exec bash "\$HOST_SCRIPT" "\$@"
+EOF
+    chmod +x "$target"
+    echo -e "${GREEN}✅ Installed global CLI command: ${BOLD}khqr${NC} (${target})"
+    echo -e "   Try: ${CYAN}khqr${NC} (menu), ${CYAN}khqr 10${NC} (status), ${CYAN}khqr 11${NC} (gen password), ${CYAN}khqr help${NC}"
+}
+
 # Print Deployment Complete Info
 print_deployment_info() {
     local deploy_type="$1"
@@ -584,6 +616,7 @@ print_deployment_info() {
     echo -e " 👤 Admin User:    ${GREEN}${BOLD}$admin_user${NC}"
     echo -e " 🔑 Admin Pass:    ${GREEN}${BOLD}$admin_pass${NC}"
     echo -e " 📋 Clipboard:     ${BLUE}$CREDS_COPIED_STATUS${NC}"
+    echo -e " ⚡ Quick CLI:     ${CYAN}khqr${NC} | ${CYAN}khqr 6${NC} (restart) | ${CYAN}khqr 8${NC} (logs) | ${CYAN}khqr 10${NC} (status) | ${CYAN}khqr 11${NC} (new pass)"
     echo -e "${CYAN}==============================================================================${NC}"
 }
 
@@ -618,6 +651,7 @@ deploy_docker_mode() {
     echo -e "\n${GREEN}Checking Docker container status...${NC}"
     sleep 3
     docker compose ps
+    install_khqr_cli >/dev/null 2>&1 || true
 
     print_deployment_info "Docker Container"
 }
@@ -704,6 +738,7 @@ EOF
     echo -e "${GREEN}✅ Systemd service installed and started!${NC}"
     sleep 2
     systemctl status aba-payway --no-pager
+    install_khqr_cli >/dev/null 2>&1 || true
 
     print_deployment_info "Native Host (Systemd)"
 }
@@ -793,6 +828,7 @@ update_source_code() {
     else
         echo -e "${YELLOW}ℹ️ Code updated. Start your service with Option 1 (Docker) or Option 2 (Real on VPS).${NC}"
     fi
+    install_khqr_cli >/dev/null 2>&1 || true
 
     print_deployment_info "Updated & Running"
 }
@@ -877,6 +913,119 @@ configure_database() {
     done
 }
 
+# Shared Service Control & Inspection Actions (used by both menu and CLI)
+start_service() {
+    check_root
+    ensure_project_files
+    cd "$APP_DIR"
+    if [ -f "$APP_DIR/docker-compose.yml" ] && command -v docker &>/dev/null && [ -n "$(docker compose ps -a -q payway-api 2>/dev/null)" ]; then
+        echo -e "${BLUE}🐳 Starting Docker container...${NC}"
+        docker compose up -d
+        echo -e "${GREEN}✅ Docker container started.${NC}"
+    elif [ -f "/etc/systemd/system/aba-payway.service" ]; then
+        echo -e "${BLUE}🔄 Starting Systemd service...${NC}"
+        systemctl start aba-payway
+        echo -e "${GREEN}✅ Systemd service started.${NC}"
+    else
+        echo -e "${YELLOW}No deployed service found. Run: ${CYAN}sudo khqr 1${NC} (Docker) or ${CYAN}sudo khqr 2${NC} (Native)."
+    fi
+}
+
+restart_service() {
+    check_root
+    ensure_project_files
+    cd "$APP_DIR"
+    if command -v docker &>/dev/null && [ -n "$(docker compose ps -q payway-api 2>/dev/null)" ]; then
+        echo -e "${BLUE}Restarting Docker container...${NC}"
+        docker compose restart
+        echo -e "${GREEN}✅ Docker container restarted.${NC}"
+    elif systemctl is-active --quiet aba-payway 2>/dev/null; then
+        echo -e "${BLUE}Restarting Systemd service...${NC}"
+        systemctl restart aba-payway
+        echo -e "${GREEN}✅ Systemd service restarted.${NC}"
+    else
+        echo -e "${YELLOW}No active service found to restart.${NC}"
+    fi
+}
+
+stop_service() {
+    check_root
+    ensure_project_files
+    cd "$APP_DIR"
+    if command -v docker &>/dev/null; then
+        docker compose down 2>/dev/null || true
+    fi
+    if systemctl is-active --quiet aba-payway 2>/dev/null; then
+        systemctl stop aba-payway 2>/dev/null || true
+    fi
+    echo -e "${YELLOW}⏹️ All services stopped.${NC}"
+}
+
+view_logs() {
+    ensure_project_files
+    cd "$APP_DIR"
+    if command -v docker &>/dev/null && [ -n "$(docker compose ps -q payway-api 2>/dev/null)" ]; then
+        echo -e "${BLUE}Viewing Docker logs (Press Ctrl+C to exit)...${NC}"
+        docker compose logs -f --tail=100
+    elif systemctl is-active --quiet aba-payway 2>/dev/null; then
+        echo -e "${BLUE}Viewing Systemd logs (Press Ctrl+C to exit)...${NC}"
+        journalctl -u aba-payway -f
+    else
+        echo -e "${RED}❌ No active service found.${NC}"
+    fi
+}
+
+check_health() {
+    ensure_project_files
+    echo -e "\n${BLUE}🩺 System Health & Status Check:${NC}"
+    echo -e "${CYAN}--- Installed Packages ---${NC}"
+    command -v git &>/dev/null && echo -e " Git:    ${GREEN}$(git --version)${NC}" || echo -e " Git:    ${RED}Not installed${NC}"
+    command -v python3 &>/dev/null && echo -e " Python: ${GREEN}$(python3 --version)${NC}" || echo -e " Python: ${RED}Not installed${NC}"
+    command -v docker &>/dev/null && echo -e " Docker: ${GREEN}$(docker --version)${NC}" || echo -e " Docker: ${RED}Not installed${NC}"
+    command -v khqr &>/dev/null && echo -e " CLI:    ${GREEN}$(command -v khqr)${NC}" || echo -e " CLI:    ${YELLOW}Not globally installed (run: sudo bash host.sh install)${NC}"
+
+    echo -e "\n${CYAN}--- Service Status ---${NC}"
+    cd "$APP_DIR"
+    if command -v docker &>/dev/null && [ -n "$(docker compose ps -q payway-api 2>/dev/null)" ]; then
+        echo -e " Docker Mode:  ${GREEN}Active / Running${NC}"
+        docker compose ps
+    else
+        echo -e " Docker Mode:  ${YELLOW}Not running${NC}"
+    fi
+
+    if systemctl is-active --quiet aba-payway 2>/dev/null; then
+        echo -e " Systemd Mode: ${GREEN}Active / Running${NC}"
+        systemctl status aba-payway --no-pager
+    else
+        echo -e " Systemd Mode: ${YELLOW}Not active${NC}"
+    fi
+
+    echo -e "\n${CYAN}--- Memory & Swap ---${NC}"
+    if command -v free &>/dev/null; then
+        free -h
+    else
+        echo " (free command not available on this OS)"
+    fi
+
+    echo -e "\n${CYAN}--- API Health Check (/status) ---${NC}"
+    curl -s --max-time 3 http://127.0.0.1:8000/status || curl -s --max-time 3 http://127.0.0.1:8001/status || echo -e "${RED}API not responding on port 8000 or 8001${NC}"
+    echo ""
+}
+
+show_credentials_info() {
+    ensure_project_files
+    local ip
+    ip=$(curl -s --max-time 4 ifconfig.me 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo '127.0.0.1')
+    local u p
+    u="$(get_env_var ADMIN_USERNAME)"
+    p="$(get_env_var ADMIN_PASSWORD)"
+    print_and_copy_credentials "${u:-admin}" "${p:-admin}"
+    echo -e " 👑 Admin UI (v1): ${YELLOW}http://$ip:8000/${NC} (local dev: http://127.0.0.1:8001/)"
+    echo -e " 📚 Swagger Docs:  ${YELLOW}http://$ip:8000/docs${NC}"
+    echo -e " 🩺 Health Check:  ${YELLOW}http://$ip:8000/status${NC}"
+    echo ""
+}
+
 # Main Interactive Menu
 main_menu() {
     ensure_project_files
@@ -896,9 +1045,12 @@ main_menu() {
         echo -e " ${GREEN}9)${NC} 📥 Update Code & Rebuild (Git Pull + Auto-reload)"
         echo -e " ${GREEN}10)${NC} 🩺 Check Health & Status (System, Ports, API)"
         echo -e " ${GREEN}11)${NC} 🔑 Generate New Admin Password & Copy"
+        echo -e " ${GREEN}12)${NC} ⚡ Auto-Deploy (Docker + Gen Admin Password + Copy)"
+        echo -e " ${GREEN}13)${NC} 📋 Show URLs & Admin Credentials (Copy Password)"
+        echo -e " ${GREEN}14)${NC} 💻 Install Global 'khqr' CLI Command"
         echo -e " ${RED}0)${NC} 🚪 Exit"
         echo -e "${CYAN}------------------------------------------------------------------------------${NC}"
-        read -p "Select an option [0-11]: " choice
+        read -p "Select an option [0-14]: " choice
 
         case $choice in
             1)
@@ -922,44 +1074,15 @@ main_menu() {
                 read -p "Press Enter to return to menu..."
                 ;;
             6)
-                check_root
-                cd "$APP_DIR"
-                if command -v docker &>/dev/null && [ "$(docker compose ps -q payway-api 2>/dev/null)" ]; then
-                    echo -e "${BLUE}Restarting Docker container...${NC}"
-                    docker compose restart
-                    echo -e "${GREEN}✅ Docker container restarted.${NC}"
-                elif systemctl is-active --quiet aba-payway 2>/dev/null; then
-                    echo -e "${BLUE}Restarting Systemd service...${NC}"
-                    systemctl restart aba-payway
-                    echo -e "${GREEN}✅ Systemd service restarted.${NC}"
-                else
-                    echo -e "${YELLOW}No active service found to restart.${NC}"
-                fi
+                restart_service
                 read -p "Press Enter to return to menu..."
                 ;;
             7)
-                check_root
-                cd "$APP_DIR"
-                if command -v docker &>/dev/null; then
-                    docker compose down 2>/dev/null || true
-                fi
-                if systemctl is-active --quiet aba-payway 2>/dev/null; then
-                    systemctl stop aba-payway 2>/dev/null || true
-                fi
-                echo -e "${YELLOW}⏹️ All services stopped.${NC}"
+                stop_service
                 read -p "Press Enter to return to menu..."
                 ;;
             8)
-                cd "$APP_DIR"
-                if command -v docker &>/dev/null && [ "$(docker compose ps -q payway-api 2>/dev/null)" ]; then
-                    echo -e "${BLUE}Viewing Docker logs (Press Ctrl+C to exit)...${NC}"
-                    docker compose logs -f --tail=100
-                elif systemctl is-active --quiet aba-payway 2>/dev/null; then
-                    echo -e "${BLUE}Viewing Systemd logs (Press Ctrl+C to exit)...${NC}"
-                    journalctl -u aba-payway -f
-                else
-                    echo -e "${RED}❌ No active service found.${NC}"
-                fi
+                view_logs
                 read -p "Press Enter to return to menu..."
                 ;;
             9)
@@ -967,38 +1090,24 @@ main_menu() {
                 read -p "Press Enter to return to menu..."
                 ;;
             10)
-                echo -e "\n${BLUE}🩺 System Health & Status Check:${NC}"
-                echo -e "${CYAN}--- Installed Packages ---${NC}"
-                command -v git &>/dev/null && echo -e " Git:    ${GREEN}$(git --version)${NC}" || echo -e " Git:    ${RED}Not installed${NC}"
-                command -v python3 &>/dev/null && echo -e " Python: ${GREEN}$(python3 --version)${NC}" || echo -e " Python: ${RED}Not installed${NC}"
-                command -v docker &>/dev/null && echo -e " Docker: ${GREEN}$(docker --version)${NC}" || echo -e " Docker: ${RED}Not installed${NC}"
-                
-                echo -e "\n${CYAN}--- Service Status ---${NC}"
-                cd "$APP_DIR"
-                if command -v docker &>/dev/null && [ "$(docker compose ps -q payway-api 2>/dev/null)" ]; then
-                    echo -e " Docker Mode:  ${GREEN}Active / Running${NC}"
-                    docker compose ps
-                else
-                    echo -e " Docker Mode:  ${YELLOW}Not running${NC}"
-                fi
-                
-                if systemctl is-active --quiet aba-payway 2>/dev/null; then
-                    echo -e " Systemd Mode: ${GREEN}Active / Running${NC}"
-                    systemctl status aba-payway --no-pager
-                else
-                    echo -e " Systemd Mode: ${YELLOW}Not active${NC}"
-                fi
-                
-                echo -e "\n${CYAN}--- Memory & Swap ---${NC}"
-                free -h
-                
-                echo -e "\n${CYAN}--- API Port 8000 Response ---${NC}"
-                curl -s http://127.0.0.1:8000/status || echo -e "${RED}API not responding on http://127.0.0.1:8000${NC}"
-                echo ""
+                check_health
                 read -p "Press Enter to return to menu..."
                 ;;
             11)
                 reset_admin_password
+                read -p "Press Enter to return to menu..."
+                ;;
+            12)
+                AUTO_DEPLOY=1
+                deploy_docker_mode
+                read -p "Press Enter to return to menu..."
+                ;;
+            13)
+                show_credentials_info
+                read -p "Press Enter to return to menu..."
+                ;;
+            14)
+                install_khqr_cli
                 read -p "Press Enter to return to menu..."
                 ;;
             0)
@@ -1006,79 +1115,126 @@ main_menu() {
                 exit 0
                 ;;
             *)
-                echo -e "${RED}❌ Invalid option. Please select 0-11.${NC}"
+                echo -e "${RED}❌ Invalid option. Please select 0-14.${NC}"
                 sleep 1
                 ;;
         esac
     done
 }
 
-# Print CLI usage help
+# Print CLI usage help (matches interactive menu numbers 0-14)
 print_help() {
-    echo -e "${CYAN}Usage:${NC} sudo bash host.sh [OPTION]"
+    echo -e "${CYAN}${BOLD}KHQR / ABA PayWay CLI${NC} — run ${YELLOW}khqr${NC} for interactive menu or pass a number/command:"
     echo ""
-    echo "  --auto, -a          One-command non-interactive auto deploy (Docker + auto-generated admin password)"
-    echo "  --auto-docker       Non-interactive Docker deploy + auto-generated admin password"
-    echo "  --auto-native       Non-interactive Native VPS (Systemd + venv) deploy + auto-generated admin password"
-    echo "  --docker, -d        Deploy using Docker & Docker Compose"
-    echo "  --native, --vps, -n Deploy natively on VPS (Python venv + Systemd)"
-    echo "  --update, -u        Git pull latest changes & rebuild/restart active service"
-    echo "  --reset-password    Generate a new strong ADMIN_PASSWORD, copy it, and restart service"
-    echo "  --db, --database    Database configuration assistant (SQLite / PostgreSQL / MySQL)"
-    echo "  --token, -t [PAT]   Configure GitHub Personal Access Token"
-    echo "  --help, -h          Show this help message"
+    echo -e "  ${GREEN}khqr${NC}                       Open interactive menu"
+    echo -e "  ${GREEN}khqr 0${NC}  | help, -h, --help Show this CLI command list"
+    echo -e "  ${GREEN}khqr 1${NC}  | docker, -d       Deploy with Docker & Docker Compose"
+    echo -e "  ${GREEN}khqr 2${NC}  | native, vps, -n  Deploy real on VPS (Python venv + Systemd)"
+    echo -e "  ${GREEN}khqr 3${NC}  | git, token, -t   Git Login & PAT Token setup"
+    echo -e "  ${GREEN}khqr 4${NC}  | db, database     Change Database (SQLite / PostgreSQL / MySQL)"
+    echo -e "  ${GREEN}khqr 5${NC}  | ssl, nginx       Setup Domain + Nginx + Free SSL (HTTPS)"
+    echo -e "  ${GREEN}khqr 6${NC}  | restart          Restart service (Docker or Systemd)"
+    echo -e "  ${GREEN}khqr 7${NC}  | stop             Stop service (Docker or Systemd)"
+    echo -e "  ${GREEN}khqr 8${NC}  | logs             View live logs (Docker or Systemd)"
+    echo -e "  ${GREEN}khqr 9${NC}  | update, pull, -u Git pull & rebuild/restart active service"
+    echo -e "  ${GREEN}khqr 10${NC} | status, health   Check system, packages, service & /status API"
+    echo -e "  ${GREEN}khqr 11${NC} | password, pass   Generate new strong ADMIN_PASSWORD, copy & restart"
+    echo -e "  ${GREEN}khqr 12${NC} | auto, -a         Non-interactive auto deploy (Docker + gen password + copy)"
+    echo -e "  ${GREEN}khqr 13${NC} | info, creds      Show URLs & Admin credentials (+ copy password)"
+    echo -e "  ${GREEN}khqr 14${NC} | install          Install global 'khqr' command (/usr/local/bin/khqr)"
+    echo -e "  ${GREEN}khqr start${NC}                 Start deployed service"
+    echo -e "  ${GREEN}khqr auto-native${NC}           Non-interactive auto deploy (Native Systemd + gen password)"
 }
 
-# CLI Argument handling
-case "${1:-}" in
-    --help|-h)
+# CLI Argument handling (supports numbers 0-14, words, and --flags)
+cmd="${1:-}"
+case "$cmd" in
+    "")
+        ensure_project_files
+        main_menu
+        ;;
+    0|help|--help|-h|menu-help)
         print_help
         exit 0
         ;;
-    --auto|-a|--auto-docker)
-        AUTO_DEPLOY=1
+    1|docker|--docker|-d)
         deploy_docker_mode
         exit 0
         ;;
-    --auto-native)
-        AUTO_DEPLOY=1
+    2|native|vps|--native|--vps|-n)
         deploy_native_mode
         exit 0
         ;;
-    --reset-password|--gen-password)
-        reset_admin_password
+    3|git|token|login|--token|--login|-t)
+        check_root
+        ensure_project_files
+        if [ -n "${2:-}" ]; then
+            login_git_token "$2" "${3:-}"
+        else
+            setup_git_auth
+        fi
         exit 0
         ;;
-    --docker|-d)
-        deploy_docker_mode
-        exit 0
-        ;;
-    --native|--vps|-n)
-        deploy_native_mode
-        exit 0
-        ;;
-    --update|-u|--pull)
-        update_source_code
-        exit 0
-        ;;
-    --db|--database)
+    4|db|database|--db|--database)
         configure_database
         exit 0
         ;;
-    --token|-t)
+    5|ssl|nginx|domain|--ssl|--nginx)
         check_root
         ensure_project_files
-        login_git_token "$2" "$3"
+        setup_nginx_ssl
         exit 0
         ;;
-    --login)
-        check_root
-        ensure_project_files
-        login_git_token
+    start|--start)
+        start_service
         exit 0
+        ;;
+    6|restart|--restart)
+        restart_service
+        exit 0
+        ;;
+    7|stop|--stop)
+        stop_service
+        exit 0
+        ;;
+    8|logs|log|--logs)
+        view_logs
+        exit 0
+        ;;
+    9|update|pull|--update|--pull|-u)
+        update_source_code
+        exit 0
+        ;;
+    10|status|health|--status|--health)
+        check_health
+        exit 0
+        ;;
+    11|password|pass|reset-password|gen-password|--reset-password|--gen-password)
+        reset_admin_password
+        exit 0
+        ;;
+    12|auto|auto-docker|--auto|--auto-docker|-a)
+        AUTO_DEPLOY=1
+        deploy_docker_mode
+        exit 0
+        ;;
+    auto-native|--auto-native)
+        AUTO_DEPLOY=1
+        deploy_native_mode
+        exit 0
+        ;;
+    13|info|creds|credentials|--info|--creds)
+        show_credentials_info
+        exit 0
+        ;;
+    14|install|install-cli|--install|--install-cli)
+        ensure_project_files
+        install_khqr_cli
+        exit 0
+        ;;
+    *)
+        echo -e "${RED}❌ Unknown command: '$cmd'${NC}\n"
+        print_help
+        exit 1
         ;;
 esac
-
-# Run interactive script
-ensure_project_files
-main_menu
