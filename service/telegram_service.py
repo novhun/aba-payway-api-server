@@ -20,6 +20,23 @@ async def get_setting_value(key: str, default: str = "") -> str:
         setting = res.scalar_one_or_none()
         return setting.value if setting and setting.value else default
 
+async def _get_updates_clearing_webhook(client: httpx.AsyncClient, bot_token: str, params: dict) -> dict:
+    """Calls Telegram getUpdates; if a webhook is active, deletes it automatically and retries once."""
+    url = f"{TELEGRAM_API_BASE}/bot{bot_token}/getUpdates"
+    res = await client.get(url, params=params)
+    data = res.json()
+    desc = str(data.get("description") or "").lower()
+    if not data.get("ok") and ("webhook is active" in desc or "deletewebhook" in desc):
+        print("LOG: [Telegram] Active webhook detected — calling deleteWebhook automatically to enable getUpdates polling.")
+        await client.post(
+            f"{TELEGRAM_API_BASE}/bot{bot_token}/deleteWebhook",
+            json={"drop_pending_updates": False},
+        )
+        res = await client.get(url, params=params)
+        data = res.json()
+    return data
+
+
 async def process_telegram_auto_connect(bot_token: str) -> Dict[str, Any]:
     """
     Scans Telegram updates for merchant connection commands:
@@ -35,15 +52,13 @@ async def process_telegram_auto_connect(bot_token: str) -> Dict[str, Any]:
 
     from model.merchant import Merchant
 
-    url = f"{TELEGRAM_API_BASE}/bot{bot_token}/getUpdates"
     params = {"limit": 100}
     if _last_processed_update_id > 0:
         params["offset"] = _last_processed_update_id + 1
 
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            res = await client.get(url, params=params)
-            data = res.json()
+            data = await _get_updates_clearing_webhook(client, bot_token, params)
             if not data.get("ok"):
                 return {"ok": False, "error": data.get("description", "Failed to fetch updates")}
 
@@ -273,11 +288,9 @@ async def fetch_telegram_recent_chats(bot_token: str) -> Dict[str, Any]:
     if not bot_info.get("ok"):
         return bot_info
 
-    url = f"{TELEGRAM_API_BASE}/bot{bot_token}/getUpdates"
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            res = await client.get(url, params={"limit": 100})
-            data = res.json()
+            data = await _get_updates_clearing_webhook(client, bot_token, {"limit": 100})
             if not data.get("ok"):
                 return {"ok": False, "error": data.get("description", "Failed to fetch updates")}
 

@@ -506,5 +506,6 @@
   "system_tz_title": "Múi giờ hệ thống (Timezone)",
   "system_tz_sub": "Múi giờ mặc định cho Bảng điều khiển, Sổ cái, Nhật ký & cửa hàng chưa đặt riêng.",
   "timezone_label": "Múi giờ",
-  "use_system_tz": "Dùng múi giờ hệ thống"
+  "use_system_tz": "Dùng múi giờ hệ thống",
+  "connect_bot_btn": "Kết nối Bot"
 }

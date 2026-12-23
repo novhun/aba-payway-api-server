@@ -2319,10 +2319,10 @@
                   ${tgIds.length ? tgIds.map(id => `<span class="badge b-success mono">${ic('send', 'ic-sm')}${esc(id)}</span>`).join('') : `<span class="badge b-neutral">${esc(tr('tg_global', 'TG: Global Default'))}</span>`}
                   <span class="badge b-info mono" title="${esc(tr('timezone_label', 'Timezone'))}">${ic('globe', 'ic-sm')}${esc(m.timezone || getSystemTz())}</span>
                 </div>
-                <div class="row" style="margin-top:auto;padding-top:12px;border-top:1px solid var(--border)">
+                <div class="row" style="margin-top:auto;padding-top:12px;border-top:1px solid var(--border);flex-wrap:wrap">
                   <button class="btn btn-sm" style="flex:1" data-action="edit-merchant" data-code="${esc(m.code_merchant)}">${ic('edit', 'ic-sm')}${esc(tr('edit', 'Edit'))}</button>
                   ${m.webhook_url ? `<button class="btn btn-sm" data-action="test-merchant-webhook" data-url="${esc(m.webhook_url)}" title="${esc(tr('test_ping_btn', 'Test Ping'))}">${ic('webhook', 'ic-sm')}${esc(tr('ping_btn', 'Ping'))}</button>` : ''}
-                  ${state.botProfile?.username ? `<button class="btn btn-sm btn-success" data-action="invite-tg" data-code="${esc(m.code_merchant)}" title="${esc(tr('invite_bot_to_merchant_group', '1-Click Invite Bot'))}">${ic('link', 'ic-sm')}TG</button>` : ''}
+                  ${!isRestrictedUser() ? `<button type="button" class="btn btn-sm btn-success" data-action="invite-tg" data-code="${esc(m.code_merchant)}" title="${esc(tr('invite_bot_to_merchant_group', '1-Click Invite Bot to Group'))}">${ic('send', 'ic-sm')}${esc(tr('connect_bot_btn', 'Connect Bot'))}</button>` : ''}
                 </div>
               </div>`;
             }).join('')}</div>`
@@ -2337,7 +2337,8 @@
                   <td>${m.webhook_url ? `<span class="badge b-purple" title="${esc(m.webhook_url)}">${esc(tr('active', 'Active'))}</span>` : '<span class="hint">—</span>'}</td>
                   <td>${statusBadge(m.status)}</td>
                   <td style="text-align:right">
-                    <div class="row" style="justify-content:flex-end">
+                    <div class="row" style="justify-content:flex-end;gap:4px">
+                      ${!isRestrictedUser() ? `<button type="button" class="btn btn-sm btn-success" data-action="invite-tg" data-code="${esc(m.code_merchant)}" title="${esc(tr('invite_bot_to_merchant_group', '1-Click Invite Bot to Group'))}">${ic('send', 'ic-sm')}${esc(tr('connect_bot_btn', 'Connect Bot'))}</button>` : ''}
                       ${m.webhook_url ? `<button class="btn btn-sm" data-action="test-merchant-webhook" data-url="${esc(m.webhook_url)}">${esc(tr('ping_btn', 'Ping'))}</button>` : ''}
                       <button class="btn btn-sm" data-action="edit-merchant" data-code="${esc(m.code_merchant)}">${ic('edit', 'ic-sm')}${esc(tr('edit', 'Edit'))}</button>
                     </div>
@@ -3626,7 +3627,10 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
                   <div class="field">
                     <label class="label">
                       <span>${esc(tr('merchant_telegram_chat', 'Telegram Chat ID (Optional)'))}</span>
-                      ${state.detectedChats.length ? `<select class="select select-sm" id="m-tg-insert" style="width:auto"><option value="">+ ${esc(tr('insert_detected_chat', 'Insert Chat'))}</option>${state.detectedChats.map(c => `<option value="${esc(c.chat_id)}">${esc(c.title)} (${esc(c.chat_id)})</option>`).join('')}</select>` : ''}
+                      <div class="row" style="gap:4px">
+                        ${isEdit && !isRestrictedUser() ? `<button type="button" class="btn btn-sm btn-success" data-action="invite-tg" data-code="${esc(m.code_merchant)}">${ic('send', 'ic-sm')}${esc(tr('connect_bot_btn', 'Connect Bot'))}</button>` : ''}
+                        ${state.detectedChats.length ? `<select class="select select-sm" id="m-tg-insert" style="width:auto"><option value="">+ ${esc(tr('insert_detected_chat', 'Insert Chat'))}</option>${state.detectedChats.map(c => `<option value="${esc(c.chat_id)}">${esc(c.title)} (${esc(c.chat_id)})</option>`).join('')}</select>` : ''}
+                      </div>
                     </label>
                     <input class="input mono" id="m-tg-input" name="telegram_chat_id" value="${esc(m.telegram_chat_id || '')}" placeholder="-1001234567890">
                   </div>
@@ -4349,17 +4353,44 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
     }
 
     async function inviteMerchantTelegram(code) {
-      const username = state.botProfile?.username;
-      if (!username) return toast(tr('fetch_bot_first', 'Fetch your Bot profile in Settings first.'), 'warning');
+      let username = state.botProfile?.username;
+      const token = (state.settings?.telegram_bot_token || '').trim();
+
+      // Auto-fetch bot profile on demand if token is saved but profile not yet loaded
+      if (!username && token) {
+        try {
+          const r = await api('/api/v1/admin/telegram/get-chats', { method: 'POST', json: { bot_token: token } });
+          if (r.ok && r.bot?.username) {
+            state.botProfile = r.bot;
+            state.detectedChats = r.chats || [];
+            username = r.bot.username;
+          }
+        } catch (err) {
+          toast(err.message, 'error');
+          return;
+        }
+      }
+
+      if (!username) {
+        toast(tr('fetch_bot_first', 'Fetch your Bot profile in Settings first.'), 'warning');
+        if (!isRestrictedUser()) {
+          state.view = 'settings';
+          state.settingsTab = 'telegram';
+          state.modal = null;
+          render();
+        }
+        return;
+      }
+
       const m = state.merchants.find(x => x.code_merchant === code);
       window.open(`https://t.me/${username}?startgroup=${encodeURIComponent(code)}`, '_blank');
       toast(`Listening for Telegram group link for ${m?.name || code}...`, 'info');
       let tries = 0;
       const timer = setInterval(async () => {
         tries++;
-        if (tries > 8) return clearInterval(timer);
+        if (tries > 12) return clearInterval(timer);
         try {
-          const d = await api('/api/v1/admin/telegram/sync', { method: 'POST', json: { bot_token: state.settings.telegram_bot_token } });
+          const d = await api('/api/v1/admin/telegram/sync', { method: 'POST', json: { bot_token: token } });
           const matched = (d.connected || []).find(c => c.code_merchant === code);
           if (matched) {
             clearInterval(timer);
