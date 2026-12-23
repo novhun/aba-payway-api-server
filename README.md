@@ -124,8 +124,8 @@ aba-payway-api-single-store/
 ### 1. Clone & Setup Virtual Environment
 
 ```bash
-git clone <repository_url>
-cd aba-payway-api-single-store
+git clone https://github.com/novhun/aba-payway-api-server
+cd aba-payway-api-server
 
 # Create virtual environment
 python3 -m venv venv
@@ -365,17 +365,18 @@ sudo bash host.sh --auto
 
 ### CLI Shortcuts
 
-| Command | Description |
-| --- | --- |
-| `sudo bash host.sh --auto` | Non-interactive **Docker** auto-deploy + auto-generated Admin password (copied to clipboard) |
-| `sudo bash host.sh --auto-native` | Non-interactive **Native VPS** (Python venv + Systemd) auto-deploy + generated Admin password |
-| `sudo bash host.sh --reset-password` | Generate a new strong `ADMIN_PASSWORD`, save to `.env`, copy to clipboard, and restart service |
-| `sudo bash host.sh --update` | `git pull` latest code and auto-rebuild/restart Docker or Systemd |
-| `sudo bash host.sh --db` | Switch database (SQLite / PostgreSQL / MySQL) |
-| `sudo bash host.sh --token <PAT>` | Configure GitHub Personal Access Token for private repos |
-| `bash host.sh --help` | Show all CLI options |
+| Command                                | Description                                                                                         |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `sudo bash host.sh --auto`           | Non-interactive **Docker** auto-deploy + auto-generated Admin password (copied to clipboard)  |
+| `sudo bash host.sh --auto-native`    | Non-interactive **Native VPS** (Python venv + Systemd) auto-deploy + generated Admin password |
+| `sudo bash host.sh --reset-password` | Generate a new strong `ADMIN_PASSWORD`, save to `.env`, copy to clipboard, and restart service  |
+| `sudo bash host.sh --update`         | `git pull` latest code and auto-rebuild/restart Docker or Systemd                                 |
+| `sudo bash host.sh --db`             | Switch database (SQLite / PostgreSQL / MySQL)                                                       |
+| `sudo bash host.sh --token <PAT>`    | Configure GitHub Personal Access Token for private repos                                            |
+| `bash host.sh --help`                | Show all CLI options                                                                                |
 
 **Features of `host.sh`**:
+
 - Auto-clones repository into `/opt/aba-payway` if run outside the repo
 - Generates a strong random 20-char `ADMIN_PASSWORD` (and random `API_KEY` if still default) and copies it via `pbcopy` / `wl-copy` / `xclip` / `xsel` / SSH **OSC 52**
 - Auto-detects & configures 2GB Swap (prevents Playwright Chromium OOM)
@@ -385,6 +386,7 @@ sudo bash host.sh --auto
 - View live logs, restart, update, regenerate admin password, and check health (`/status`) from a simple menu
 
 **Post-Deploy URLs**:
+
 - **Admin Dashboard (UI v1)**: `http://<YOUR_VPS_IP>:8000/`
 - **Swagger API Docs**: `http://<YOUR_VPS_IP>:8000/docs`
 - **Health Check**: `http://<YOUR_VPS_IP>:8000/status`
