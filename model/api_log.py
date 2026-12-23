@@ -8,8 +8,8 @@ class ApiLog(Base):
     
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     endpoint: Mapped[str] = mapped_column(String, nullable=False)
-    method: Mapped[str] = mapped_column(String, nullable=False)
-    ip_address: Mapped[str] = mapped_column(String, nullable=False)
-    country: Mapped[str] = mapped_column(String, default="Unknown")
-    token_name: Mapped[str] = mapped_column(String, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    method: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    ip_address: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    country: Mapped[str] = mapped_column(String, default="Unknown", index=True)
+    token_name: Mapped[str] = mapped_column(String, nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)

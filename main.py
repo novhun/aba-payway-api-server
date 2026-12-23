@@ -2,12 +2,19 @@ import sys
 import os
 import sqlite3
 import asyncio
+import ipaddress
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from typing import Optional
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
+import httpx
+from sqlalchemy import text
 
-from model.database import engine, Base
+from model.database import engine, Base, async_session
 from model.order import OrderTracking
 from model.merchant import Merchant
 from model.setting import Setting
@@ -18,89 +25,117 @@ from router.system import router as system_router
 from router.payment import router as payment_router
 from router.admin import router as admin_router
 from service.playwright_worker import init_browser, close_browser
-from starlette.middleware.base import BaseHTTPMiddleware
-from fastapi import Request
-import httpx
-from model.database import async_session
-from sqlalchemy import select
-from fastapi.responses import JSONResponse
+from service.fast_cache import (
+    is_ip_banned,
+    get_api_key_name,
+    get_cached_ip_country,
+    set_cached_ip_country,
+)
+
+# Shared HTTP client for IP geolocation lookups
+_geo_client: Optional[httpx.AsyncClient] = None
+
+_SKIP_LOG_PREFIXES = (
+    "/assets",
+    "/favicon.ico",
+    "/health",
+    "/status",
+    "/api/v1/admin/live-status",
+)
+
+def _is_private_ip(ip: str) -> bool:
+    if ip in ("127.0.0.1", "::1", "Localhost", "localhost", "Unknown"):
+        return True
+    try:
+        addr = ipaddress.ip_address(ip)
+        return addr.is_private or addr.is_loopback or addr.is_reserved
+    except ValueError:
+        return True
 
 async def log_request(path: str, method: str, ip: str, token_name: str = None):
-    country = "Unknown"
-    if ip not in ["127.0.0.1", "::1", "Localhost"]:
+    country = "Local" if _is_private_ip(ip) else (get_cached_ip_country(ip) or "Unknown")
+    if not _is_private_ip(ip) and country == "Unknown" and _geo_client is not None:
         try:
-            async with httpx.AsyncClient() as client:
-                res = await client.get(f"http://ip-api.com/json/{ip}", timeout=2.0)
-                if res.status_code == 200:
-                    data = res.json()
-                    if data.get("status") == "success":
-                        country = data.get("country", "Unknown")
+            res = await _geo_client.get(f"http://ip-api.com/json/{ip}?fields=status,country", timeout=1.5)
+            if res.status_code == 200:
+                data = res.json()
+                if data.get("status") == "success":
+                    country = data.get("country", "Unknown")
+                    set_cached_ip_country(ip, country)
+                else:
+                    set_cached_ip_country(ip, "Unknown")
         except Exception:
             pass
-    
-    async with async_session() as db:
-        log_entry = ApiLog(endpoint=path, method=method, ip_address=ip, country=country, token_name=token_name)
-        db.add(log_entry)
-        await db.commit()
+
+    try:
+        async with async_session() as db:
+            db.add(ApiLog(endpoint=path, method=method, ip_address=ip, country=country, token_name=token_name))
+            await db.commit()
+    except Exception:
+        pass
 
 class APILoggingMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         ip = request.client.host if request.client else "Unknown"
-        
-        # Check if IP is banned
-        if ip != "Unknown":
-            async with async_session() as db:
-                banned_res = await db.execute(select(BannedIp).where(BannedIp.ip_address == ip))
-                if banned_res.scalars().first():
-                    return JSONResponse(status_code=403, content={"detail": "Your IP has been banned."})
-                    
+
+        # Ultra-fast in-memory banned IP check
+        if ip != "Unknown" and await is_ip_banned(ip):
+            return JSONResponse(status_code=403, content={"detail": "Your IP has been banned."})
+
         response = await call_next(request)
-        
+
         path = request.url.path
-        if not path.startswith("/assets") and path != "/favicon.ico":
+        if not path.startswith(_SKIP_LOG_PREFIXES):
             api_key = request.headers.get("x-api-key")
-            token_name = None
-            if api_key:
-                async with async_session() as db:
-                    key_res = await db.execute(select(ApiKey).where(ApiKey.key_value == api_key))
-                    key_obj = key_res.scalars().first()
-                    if key_obj:
-                        token_name = key_obj.name
-                        
+            token_name = await get_api_key_name(api_key) if api_key else None
             asyncio.create_task(log_request(path, request.method, ip, token_name))
-            
+
         return response
+
+_INDEX_STATEMENTS = (
+    "CREATE INDEX IF NOT EXISTS ix_order_tracking_status ON order_tracking (status)",
+    "CREATE INDEX IF NOT EXISTS ix_order_tracking_updated_at ON order_tracking (updated_at)",
+    "CREATE INDEX IF NOT EXISTS ix_order_tracking_status_updated ON order_tracking (status, updated_at)",
+    "CREATE INDEX IF NOT EXISTS ix_order_tracking_merchant_name ON order_tracking (merchant_name)",
+    "CREATE INDEX IF NOT EXISTS ix_order_tracking_code_merchant ON order_tracking (code_merchant)",
+    "CREATE INDEX IF NOT EXISTS ix_order_tracking_tran_id ON order_tracking (tran_id)",
+    "CREATE INDEX IF NOT EXISTS ix_api_log_created_at ON api_log (created_at)",
+    "CREATE INDEX IF NOT EXISTS ix_api_log_method ON api_log (method)",
+    "CREATE INDEX IF NOT EXISTS ix_api_log_country ON api_log (country)",
+    "CREATE INDEX IF NOT EXISTS ix_api_log_ip_address ON api_log (ip_address)",
+    "CREATE INDEX IF NOT EXISTS ix_api_log_token_name ON api_log (token_name)",
+    "CREATE INDEX IF NOT EXISTS ix_merchant_status ON merchant (status)",
+    "CREATE INDEX IF NOT EXISTS ix_merchant_created_at ON merchant (created_at)",
+    "CREATE INDEX IF NOT EXISTS ix_api_key_status ON api_key (status)",
+    "CREATE INDEX IF NOT EXISTS ix_api_key_created_at ON api_key (created_at)",
+)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global _geo_client
+    _geo_client = httpx.AsyncClient(timeout=2.0)
+
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        # Migrate merchant table to add telegram_chat_id column if not exists
-        try:
-            from sqlalchemy import text
-            await conn.execute(text("ALTER TABLE merchant ADD COLUMN telegram_chat_id VARCHAR DEFAULT ''"))
-        except Exception:
-            pass
-        # Drop qr_base64 column from order_tracking if exists
-        try:
-            from sqlalchemy import text
-            await conn.execute(text("ALTER TABLE order_tracking DROP COLUMN IF EXISTS qr_base64"))
-        except Exception:
-            pass
-        # Migrate merchant table to add webhook_url column if not exists
-        try:
-            from sqlalchemy import text
-            await conn.execute(text("ALTER TABLE merchant ADD COLUMN webhook_url VARCHAR DEFAULT ''"))
-        except Exception:
-            pass
-        # Migrate order_tracking table to add callback_url and webhook_status columns if not exists
-        try:
-            from sqlalchemy import text
-            await conn.execute(text("ALTER TABLE order_tracking ADD COLUMN callback_url VARCHAR DEFAULT ''"))
-            await conn.execute(text("ALTER TABLE order_tracking ADD COLUMN webhook_status VARCHAR DEFAULT 'PENDING'"))
-        except Exception:
-            pass
-    print("LOG: [Database] Storage tables verified clean.")
+        migrations = (
+            "ALTER TABLE merchant ADD COLUMN telegram_chat_id VARCHAR DEFAULT ''",
+            "ALTER TABLE order_tracking DROP COLUMN IF EXISTS qr_base64",
+            "ALTER TABLE merchant ADD COLUMN webhook_url VARCHAR DEFAULT ''",
+            "ALTER TABLE order_tracking ADD COLUMN callback_url VARCHAR DEFAULT ''",
+            "ALTER TABLE order_tracking ADD COLUMN webhook_status VARCHAR DEFAULT 'PENDING'",
+        )
+        for stmt in migrations:
+            try:
+                await conn.execute(text(stmt))
+            except Exception:
+                pass
+        for idx_stmt in _INDEX_STATEMENTS:
+            try:
+                await conn.execute(text(idx_stmt))
+            except Exception:
+                pass
+
+    print("LOG: [Database] Storage tables & performance indexes verified clean.")
     await init_browser()
     from service.telegram_service import start_telegram_poller
     poller_task = asyncio.create_task(start_telegram_poller())
@@ -108,6 +143,8 @@ async def lifespan(app: FastAPI):
     if poller_task:
         poller_task.cancel()
     await close_browser()
+    if _geo_client:
+        await _geo_client.aclose()
 
 cors_origins = ["*"]
 try:
@@ -116,18 +153,20 @@ try:
         cursor = conn.cursor()
         cursor.execute("SELECT value FROM setting WHERE key='cors_origins'")
         row = cursor.fetchone()
-        if row and row[0]:
-            if row[0] != "*":
-                cors_origins = [o.strip() for o in row[0].split('\n') if o.strip()]
+        if row and row[0] and row[0] != "*":
+            cors_origins = [o.strip() for o in row[0].split('\n') if o.strip()]
         conn.close()
 except Exception:
     pass
 
 app = FastAPI(title="DigitalKH PayWay Web-Automation Engine", lifespan=lifespan)
 
+# Compress HTML, JSON, JS, and CSS responses for instant page loads
+app.add_middleware(GZipMiddleware, minimum_size=500)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=cors_origins,  
+    allow_origins=cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
