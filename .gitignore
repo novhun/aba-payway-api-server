@@ -14,7 +14,8 @@ ENV/
 *.db
 *.sqlite3
 aba_automation.db
-
+aba_automation.db-wal
+aba_automation.db-shm
 # IDE / Editor
 .vscode/
 .idea/
