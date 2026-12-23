@@ -413,6 +413,46 @@ async def admin_dashboard_ui():
     )
 
 
+@router.api_route("/favicon.ico", methods=["GET", "HEAD"], response_class=FileResponse)
+async def favicon_ico():
+    return FileResponse(
+        "static/assets/icons/favicon.ico",
+        media_type="image/x-icon",
+        headers={"Cache-Control": "public, max-age=604800"},
+    )
+
+
+@router.api_route("/apple-touch-icon.png", methods=["GET", "HEAD"], response_class=FileResponse)
+async def apple_touch_icon():
+    return FileResponse(
+        "static/assets/icons/apple-touch-icon.png",
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=604800"},
+    )
+
+
+@router.api_route("/manifest.webmanifest", methods=["GET", "HEAD"], response_class=FileResponse)
+@router.api_route("/manifest.json", methods=["GET", "HEAD"], response_class=FileResponse)
+async def pwa_manifest():
+    return FileResponse(
+        "static/manifest.webmanifest",
+        media_type="application/manifest+json",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@router.api_route("/sw.js", methods=["GET", "HEAD"], response_class=FileResponse)
+async def pwa_service_worker():
+    return FileResponse(
+        "static/sw.js",
+        media_type="application/javascript",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Service-Worker-Allowed": "/",
+        },
+    )
+
+
 # Legacy UI v2 / v3 routes redirect strictly to UI version 1
 @router.api_route("/ui/2", methods=["GET", "HEAD"])
 @router.api_route("/ui/v2", methods=["GET", "HEAD"])

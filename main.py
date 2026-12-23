@@ -38,6 +38,10 @@ _geo_client: Optional[httpx.AsyncClient] = None
 _SKIP_LOG_PREFIXES = (
     "/assets",
     "/favicon.ico",
+    "/apple-touch-icon.png",
+    "/manifest.webmanifest",
+    "/manifest.json",
+    "/sw.js",
     "/health",
     "/status",
     "/api/v1/admin/live-status",

@@ -4,6 +4,17 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>PayWay Admin — Command Center</title>
+  <meta name="description" content="Fast ABA PayWay KHQR automation engine and real-time admin dashboard.">
+  <meta name="theme-color" content="#070b14">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="PayWay Admin">
+  <link rel="icon" type="image/x-icon" href="/favicon.ico">
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/icons/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/assets/icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="preload" href="/assets/fonts/KantumruyPro-Regular.ttf" as="font" type="font/ttf" crossorigin>
   <style>
     @font-face {
@@ -1251,6 +1262,7 @@
       confirm: null,
       cmdOpen: false,
       cmdQuery: '',
+      pwaPrompt: null,
       loginError: '',
       loginBusy: false,
       loadedAt: {},
@@ -1608,7 +1620,7 @@
       <div class="login-screen">
         <div class="login-card">
           <div class="login-brand">
-            <div class="brand-mark">P</div>
+            <img class="brand-mark" src="/assets/icons/icon-192.png" alt="PayWay KHQR" style="padding:0;background:transparent;object-fit:contain">
             <h1 class="login-title">PayWay Command Center</h1>
             <p class="login-sub">Ultra-fast KHQR Automation Engine · UI v1</p>
           </div>
@@ -2886,7 +2898,7 @@
         <div class="app-shell">
           <aside class="sidebar">
             <div class="sidebar-brand">
-              <div class="brand-mark brand-mark-sm">P</div>
+              <img class="brand-mark brand-mark-sm" src="/assets/icons/icon-192.png" alt="PayWay KHQR" style="padding:0;background:transparent;object-fit:contain">
               <div>
                 <div class="sidebar-brand-name">${esc(tr('title', 'PayWay Admin'))}</div>
                 <div class="sidebar-brand-tag"><span class="live-dot pulse"></span>UI v1 &bull; Fast Engine</div>
@@ -2902,6 +2914,7 @@
             </nav>
             <div class="sidebar-footer">
               <div class="engine-mini" id="sidebar-engine-mini">${buildSidebarEngine()}</div>
+              ${state.pwaPrompt ? `<button type="button" class="btn btn-primary btn-sm btn-block" data-action="install-pwa">${ic('download', 'ic-sm')}Install App</button>` : ''}
               <button class="btn btn-ghost btn-sm btn-block" style="justify-content:flex-start" data-action="logout">${ic('logout', 'ic-sm')}Sign Out</button>
             </div>
           </aside>
@@ -2957,6 +2970,15 @@
 
       if (a === 'nav') return switchView(btn.dataset.val);
       if (a === 'logout') return logout('Logged out securely.');
+      if (a === 'install-pwa') {
+        if (!state.pwaPrompt) return;
+        state.pwaPrompt.prompt();
+        const choice = await state.pwaPrompt.userChoice.catch(() => null);
+        state.pwaPrompt = null;
+        if (choice?.outcome === 'accepted') toast('App installed!', 'success');
+        render();
+        return;
+      }
       if (a === 'set-theme') { state.theme = btn.dataset.val; applyThemeAndColor(); render(); return; }
       if (a === 'toggle-lang') return loadLang(state.lang === 'en' ? 'km' : 'en');
       if (a === 'toggle-login-pw') { const el = document.getElementById('login-pw'); if (el) el.type = el.type === 'password' ? 'text' : 'password'; return; }
@@ -3354,6 +3376,23 @@
         tip.style.top = Math.max(12, e.clientY - 10) + 'px';
         tip.classList.add('show');
       } catch (_) {}
+    });
+
+    // Register PWA Service Worker & Install Prompt
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+      });
+    }
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      state.pwaPrompt = e;
+      if (state.token) render();
+    });
+    window.addEventListener('appinstalled', () => {
+      state.pwaPrompt = null;
+      toast('PayWay Admin installed!', 'success');
+      if (state.token) render();
     });
 
     // Boot Immediately!
