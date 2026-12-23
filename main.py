@@ -213,6 +213,9 @@ async def lifespan(app: FastAPI):
     print("LOG: [Database] Storage tables & performance indexes verified clean.")
     from service.admin_auth import seed_default_admin_if_empty
     await seed_default_admin_if_empty()
+    from service.fast_cache import get_admin_login_path
+    _lp = await get_admin_login_path()
+    print(f"LOG: [Auth] Active Admin UI login path: {_lp if _lp else '/login (default)'}")
     await init_browser()
     from service.telegram_service import start_telegram_poller
     poller_task = asyncio.create_task(start_telegram_poller())

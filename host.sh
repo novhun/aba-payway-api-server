@@ -898,6 +898,41 @@ EOF
     echo -e "   Try: ${CYAN}khqr${NC} (menu), ${CYAN}khqr 10${NC} (status), ${CYAN}khqr 11${NC} (gen password), ${CYAN}khqr help${NC}"
 }
 
+# Read the real active admin login path from database (fallback: SELECTED_LOGIN_PATH or /login)
+get_active_login_path() {
+    if [ -n "$SELECTED_LOGIN_PATH" ]; then
+        echo "$SELECTED_LOGIN_PATH"
+        return 0
+    fi
+    local db_val=""
+    local py_code='
+import asyncio
+from sqlalchemy import select
+from model.database import async_session, engine
+from model.setting import Setting
+async def main():
+    try:
+        async with async_session() as db:
+            row = (await db.execute(select(Setting).where(Setting.key == "admin_login_path"))).scalar_one_or_none()
+            print((row.value or "").strip() if row else "")
+    finally:
+        await engine.dispose()
+asyncio.run(main())
+'
+    if command -v docker >/dev/null 2>&1 && [ -n "$(docker compose ps -q payway-api 2>/dev/null)" ]; then
+        db_val="$(cd "$APP_DIR" && docker compose exec -T payway-api python3 -c "$py_code" 2>/dev/null | tr -d '\r' | tail -n 1 || true)"
+    elif [ -x "$APP_DIR/venv/bin/python" ]; then
+        db_val="$(cd "$APP_DIR" && "$APP_DIR/venv/bin/python" -c "$py_code" 2>/dev/null | tr -d '\r' | tail -n 1 || true)"
+    elif command -v python3 >/dev/null 2>&1; then
+        db_val="$(cd "$APP_DIR" && python3 -c "$py_code" 2>/dev/null | tr -d '\r' | tail -n 1 || true)"
+    fi
+    if [ -n "$db_val" ]; then
+        echo "$db_val"
+    else
+        echo "/login"
+    fi
+}
+
 # Print Deployment Complete Info
 print_deployment_info() {
     local deploy_type="$1"
@@ -916,7 +951,8 @@ print_deployment_info() {
 
     local app_port
     app_port="$(get_app_port)"
-    local lp_display="${SELECTED_LOGIN_PATH:-/login}"
+    local lp_display
+    lp_display="$(get_active_login_path)"
     echo -e "\n${CYAN}==============================================================================${NC}"
     echo -e "${GREEN}${BOLD}                   🔑 KHQR PAY DEPLOYMENT READY                               ${NC}"
     echo -e "${CYAN}------------------------------------------------------------------------------${NC}"
@@ -1340,23 +1376,28 @@ check_health() {
     fi
 
     echo -e "\n${CYAN}--- API Health Check (/status on port $(get_app_port)) ---${NC}"
-    local app_port
+    local app_port lp_display
     app_port="$(get_app_port)"
+    lp_display="$(get_active_login_path)"
+    echo -e " Active Login Path: ${YELLOW}${lp_display}${NC}"
     curl -s --max-time 3 "http://127.0.0.1:${app_port}/status" || curl -s --max-time 3 http://127.0.0.1:8000/status || curl -s --max-time 3 http://127.0.0.1:8001/status || echo -e "${RED}API not responding on port ${app_port}, 8000, or 8001${NC}"
     echo ""
 }
 
 show_credentials_info() {
     ensure_project_files
-    local ip
+    local ip app_port lp_display
     ip=$(curl -s --max-time 4 ifconfig.me 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo '127.0.0.1')
+    app_port="$(get_app_port)"
+    lp_display="$(get_active_login_path)"
     local u p
     u="$(get_env_var ADMIN_USERNAME)"
     p="$(get_env_var ADMIN_PASSWORD)"
     print_and_copy_credentials "${u:-admin}" "${p:-admin}"
-    echo -e " 👑 Admin UI (v1): ${YELLOW}http://$ip:8000/${NC} (local dev: http://127.0.0.1:8001/)"
-    echo -e " 📚 Swagger Docs:  ${YELLOW}http://$ip:8000/docs${NC}"
-    echo -e " 🩺 Health Check:  ${YELLOW}http://$ip:8000/status${NC}"
+    echo -e " 👑 Admin UI (v1): ${YELLOW}http://$ip:${app_port}${lp_display}${NC}"
+    echo -e " 📚 Swagger Docs:  ${YELLOW}http://$ip:${app_port}/docs${NC}"
+    echo -e " 🩺 Health Check:  ${YELLOW}http://$ip:${app_port}/status${NC}"
+    echo -e " 🔐 Login Path:    ${BLUE}${lp_display}${NC} (reset: ${CYAN}sudo khqr login-path default${NC})"
     echo ""
 }
 
