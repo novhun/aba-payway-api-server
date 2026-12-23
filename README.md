@@ -382,10 +382,13 @@ After running `host.sh` deploy/update (or `sudo bash host.sh install`), you can 
 | `khqr 8` | `khqr logs` | View live logs (Docker or Systemd) |
 | `khqr 9` | `khqr update`, `khqr pull` | `git pull` latest code & rebuild/restart |
 | `khqr 10` | `khqr status`, `khqr health` | Check system, packages, service & `/status` API |
-| `khqr 11` | `khqr password`, `khqr pass` | Generate new strong `ADMIN_PASSWORD`, copy & restart |
+| `khqr 11` | `khqr password [u] [p]` | Reset admin password in database, copy & sync |
 | `khqr 12` | `khqr auto`, `-a` | Non-interactive Docker auto-deploy + generated password |
 | `khqr 13` | `khqr info`, `khqr creds` | Show URLs & Admin credentials (+ copy password) |
-| `khqr 14` | `khqr install` | Install global `khqr` command to `/usr/local/bin/khqr` |
+| `khqr 14` | `khqr install` | Install global `khqr` command |
+| `khqr 15` | `khqr create-admin [u] [p]` | Create new database admin user (+ copy password) |
+| `khqr 16` | `khqr admins` | List all database admin users |
+| `khqr delete-admin <u>` | `--delete-admin` | Delete an admin user from database |
 | `khqr start` | `--start` | Start deployed service |
 | `khqr auto-native` | `--auto-native` | Non-interactive Native VPS (Systemd) auto-deploy |
 

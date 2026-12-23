@@ -21,6 +21,7 @@ from model.setting import Setting
 from model.api_key import ApiKey
 from model.api_log import ApiLog
 from model.banned_ip import BannedIp
+from model.admin_user import AdminUser
 from router.system import router as system_router
 from router.payment import router as payment_router
 from router.admin import router as admin_router
@@ -113,6 +114,8 @@ _INDEX_STATEMENTS = (
     "CREATE INDEX IF NOT EXISTS ix_merchant_created_at ON merchant (created_at)",
     "CREATE INDEX IF NOT EXISTS ix_api_key_status ON api_key (status)",
     "CREATE INDEX IF NOT EXISTS ix_api_key_created_at ON api_key (created_at)",
+    "CREATE INDEX IF NOT EXISTS ix_admin_user_username ON admin_user (username)",
+    "CREATE INDEX IF NOT EXISTS ix_admin_user_status ON admin_user (status)",
 )
 
 @asynccontextmanager
@@ -128,6 +131,11 @@ async def lifespan(app: FastAPI):
             "ALTER TABLE merchant ADD COLUMN webhook_url VARCHAR DEFAULT ''",
             "ALTER TABLE order_tracking ADD COLUMN callback_url VARCHAR DEFAULT ''",
             "ALTER TABLE order_tracking ADD COLUMN webhook_status VARCHAR DEFAULT 'PENDING'",
+            "ALTER TABLE admin_user ADD COLUMN assigned_merchants VARCHAR DEFAULT ''",
+            "ALTER TABLE admin_user ADD COLUMN assigned_api_keys VARCHAR DEFAULT ''",
+            "ALTER TABLE admin_user ADD COLUMN is_weak_password INTEGER DEFAULT 0",
+            "ALTER TABLE admin_user ADD COLUMN totp_secret VARCHAR DEFAULT ''",
+            "ALTER TABLE admin_user ADD COLUMN totp_enabled INTEGER DEFAULT 0",
         )
         for stmt in migrations:
             try:
@@ -141,6 +149,8 @@ async def lifespan(app: FastAPI):
                 pass
 
     print("LOG: [Database] Storage tables & performance indexes verified clean.")
+    from service.admin_auth import seed_default_admin_if_empty
+    await seed_default_admin_if_empty()
     await init_browser()
     from service.telegram_service import start_telegram_poller
     poller_task = asyncio.create_task(start_telegram_poller())
@@ -164,7 +174,26 @@ try:
 except Exception:
     pass
 
-app = FastAPI(title="DigitalKH PayWay Web-Automation Engine", lifespan=lifespan)
+OPENAPI_TAGS = [
+    {"name": "Payments", "description": "Create, verify, and render KHQR payment invoices (X-API-Key auth)."},
+    {"name": "System", "description": "Health and operational status checks."},
+    {"name": "Admin — Auth & Security", "description": "Login with optional 2FA, password strength, and TOTP 2FA setup."},
+    {"name": "Admin — Dashboard", "description": "Bootstrap, dashboard KPIs, live status, ledger, and scoped data."},
+    {"name": "Admin — Merchants", "description": "Create and update merchants and payment links."},
+    {"name": "Admin — API Keys", "description": "Manage API keys (SUPERADMIN only)."},
+    {"name": "Admin — Users", "description": "Manage admin accounts, passwords, and assignments (SUPERADMIN only)."},
+    {"name": "Admin — Analytics & Security", "description": "API traffic logs and banned IPs (SUPERADMIN only)."},
+    {"name": "Admin — Settings & Integrations", "description": "CORS, Telegram bot, and webhook testing (SUPERADMIN only)."},
+    {"name": "Admin — Updates", "description": "Version info, update checks, and 1-click updates (SUPERADMIN only)."},
+]
+
+app = FastAPI(
+    title="KHQR PAY API",
+    description="KHQR PAY Web-Automation Engine — grouped & cleaned API documentation.",
+    version="2.0.0",
+    openapi_tags=OPENAPI_TAGS,
+    lifespan=lifespan,
+)
 
 # Compress HTML, JSON, JS, and CSS responses for instant page loads
 app.add_middleware(GZipMiddleware, minimum_size=500)

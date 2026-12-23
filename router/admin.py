@@ -8,19 +8,38 @@ from typing import Optional
 
 import httpx
 import psutil
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import FileResponse, RedirectResponse
+import base64
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import FileResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel
-from sqlalchemy import Float, case, cast, delete, desc, func, select
+from sqlalchemy import Float, case, cast, delete, desc, false, func, select
 
 from model.api_key import ApiKey
 from model.api_log import ApiLog
+from model.admin_user import AdminUser
 from model.banned_ip import BannedIp
 from model.database import ADMIN_PASSWORD, ADMIN_USERNAME, async_session
 from model.merchant import Merchant
 from model.order import OrderTracking
 from model.setting import Setting
+from service.admin_auth import (
+    create_session_token,
+    evaluate_password_strength,
+    generate_totp_secret,
+    get_allowed_api_key_ids,
+    get_allowed_merchant_codes,
+    get_totp_uri,
+    hash_password,
+    invalidate_admin_cache,
+    is_restricted_admin,
+    parse_assigned_merchants,
+    serialize_assigned_merchants,
+    verify_admin_user,
+    verify_password,
+    verify_session_token,
+    verify_totp_code,
+)
 from service.fast_cache import (
     get_cached_dropdown,
     invalidate_api_keys,
@@ -222,39 +241,52 @@ async def _fetch_order_summary(db, filters=None) -> dict:
         return summary
 
 
-async def _fetch_recent_tasks(db, limit: int = 20) -> list:
+def _in_or_false(column, values: list):
+    """Returns column.in_(values) when non-empty, else SQL false() so empty assignments reveal 0 rows."""
+    return column.in_(values) if values else false()
+
+
+async def _fetch_recent_tasks(db, limit: int = 20, allowed_codes: Optional[list] = None) -> list:
     # Exclude heavy khqr_data column
-    stmt = (
-        select(
-            OrderTracking.id,
-            OrderTracking.code_merchant,
-            OrderTracking.amount,
-            OrderTracking.currency,
-            OrderTracking.merchant_name,
-            OrderTracking.status,
-            OrderTracking.tran_id,
-            OrderTracking.receipt_link,
-            OrderTracking.callback_url,
-            OrderTracking.webhook_status,
-            OrderTracking.updated_at,
-        )
-        .order_by(desc(OrderTracking.id))
-        .limit(limit)
+    stmt = select(
+        OrderTracking.id,
+        OrderTracking.code_merchant,
+        OrderTracking.amount,
+        OrderTracking.currency,
+        OrderTracking.merchant_name,
+        OrderTracking.status,
+        OrderTracking.tran_id,
+        OrderTracking.receipt_link,
+        OrderTracking.callback_url,
+        OrderTracking.webhook_status,
+        OrderTracking.updated_at,
     )
+    if allowed_codes is not None:
+        if not allowed_codes:
+            return []
+        stmt = stmt.where(OrderTracking.code_merchant.in_(allowed_codes))
+    stmt = stmt.order_by(desc(OrderTracking.id)).limit(limit)
     rows = (await db.execute(stmt)).all()
     return [_order_row_to_dict(r, include_extras=True) for r in rows]
 
 
-async def _build_dashboard_payload(db) -> dict:
-    summary = await _fetch_order_summary(db)
+async def _build_dashboard_payload(
+    db,
+    allowed_codes: Optional[list] = None,
+    allowed_key_ids: Optional[list] = None,
+) -> dict:
+    order_filters = [_in_or_false(OrderTracking.code_merchant, allowed_codes)] if allowed_codes is not None else None
+    summary = await _fetch_order_summary(db, filters=order_filters)
 
-    active_merchants = (
-        await db.execute(select(func.count(Merchant.code_merchant)).where(Merchant.status == "ACTIVE"))
-    ).scalar() or 0
+    merch_stmt = select(func.count(Merchant.code_merchant)).where(Merchant.status == "ACTIVE")
+    if allowed_codes is not None:
+        merch_stmt = merch_stmt.where(_in_or_false(Merchant.code_merchant, allowed_codes))
+    active_merchants = (await db.execute(merch_stmt)).scalar() or 0
 
-    active_api_keys = (
-        await db.execute(select(func.count(ApiKey.id)).where(ApiKey.status == "ACTIVE"))
-    ).scalar() or 0
+    key_stmt = select(func.count(ApiKey.id)).where(ApiKey.status == "ACTIVE")
+    if allowed_key_ids is not None:
+        key_stmt = key_stmt.where(_in_or_false(ApiKey.id, allowed_key_ids))
+    active_api_keys = (await db.execute(key_stmt)).scalar() or 0
 
     # 7-day trend (only 4 light columns within indexed updated_at window)
     now_dt = datetime.now()
@@ -266,16 +298,15 @@ async def _build_dashboard_payload(db) -> dict:
         d = (now_dt - timedelta(days=i)).strftime("%Y-%m-%d")
         trend_data[d] = {"date": d, "total": 0, "success": 0, "amount_usd": 0.0, "amount_khr": 0.0}
 
-    recent_orders = (
-        await db.execute(
-            select(
-                OrderTracking.updated_at,
-                OrderTracking.status,
-                OrderTracking.amount,
-                OrderTracking.currency,
-            ).where(OrderTracking.updated_at >= seven_days_start)
-        )
-    ).all()
+    trend_stmt = select(
+        OrderTracking.updated_at,
+        OrderTracking.status,
+        OrderTracking.amount,
+        OrderTracking.currency,
+    ).where(OrderTracking.updated_at >= seven_days_start)
+    if allowed_codes is not None:
+        trend_stmt = trend_stmt.where(_in_or_false(OrderTracking.code_merchant, allowed_codes))
+    recent_orders = (await db.execute(trend_stmt)).all()
 
     for updated_at, st, amt, cur in recent_orders:
         if not updated_at:
@@ -297,7 +328,7 @@ async def _build_dashboard_payload(db) -> dict:
         bucket["amount_usd"] = round(bucket["amount_usd"], 2)
         bucket["amount_khr"] = round(bucket["amount_khr"], 2)
 
-    recent_tasks = await _fetch_recent_tasks(db, limit=20)
+    recent_tasks = await _fetch_recent_tasks(db, limit=20, allowed_codes=allowed_codes)
     sys_metrics = get_system_metrics()
 
     return {
@@ -393,21 +424,180 @@ class WebhookTestRequest(BaseModel):
 
 
 router = APIRouter()
-security = HTTPBasic()
+security = HTTPBasic(auto_error=False)
 
 
-def get_current_admin(credentials: HTTPBasicCredentials = Depends(security)):
-    correct_username = secrets.compare_digest(credentials.username, ADMIN_USERNAME)
-    correct_password = secrets.compare_digest(credentials.password, ADMIN_PASSWORD)
-    if not (correct_username and correct_password):
+class AdminLoginRequest(BaseModel):
+    username: str
+    password: str
+    otp_code: str = ""
+
+
+class TwoFactorCodeRequest(BaseModel):
+    code: str
+
+
+class TwoFactorDisableRequest(BaseModel):
+    password: str
+    code: str = ""
+
+
+async def get_current_admin_user(request: Request) -> dict:
+    auth_header = request.headers.get("authorization") or ""
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:].strip()
+        user = await verify_session_token(token)
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session expired or invalid",
+            )
+        return user
+
+    if auth_header.startswith("Basic "):
+        try:
+            raw = base64.b64decode(auth_header[6:].strip()).decode("utf-8")
+            username, password = raw.split(":", 1)
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid authentication header",
+            )
+        otp_code = (request.headers.get("x-otp-code") or "").strip()
+        user = await verify_admin_user(username, password, check_totp=True, otp_code=otp_code)
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Incorrect username or password",
+            )
+        if user.get("_totp_status") == "required":
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="2FA code required",
+            )
+        if user.get("_totp_status") == "invalid":
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid 2FA code",
+            )
+        user.pop("_totp_status", None)
+        return user
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Authentication required",
+    )
+
+
+async def get_current_admin(user: dict = Depends(get_current_admin_user)) -> str:
+    return user["username"]
+
+
+def _require_full_access(user: dict):
+    if is_restricted_admin(user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Restricted admin user cannot perform this action.",
+        )
+
+
+@router.post("/api/v1/admin/login", tags=["Admin — Auth & Security"])
+async def admin_login(payload: AdminLoginRequest):
+    user = await verify_admin_user(
+        payload.username,
+        payload.password,
+        check_totp=True,
+        otp_code=(payload.otp_code or "").strip(),
+    )
+    if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
         )
-    return credentials.username
+    totp_status = user.pop("_totp_status", "ok")
+    if totp_status == "required":
+        return {"requires_2fa": True, "username": user["username"]}
+    if totp_status == "invalid":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid 2FA code. Please try again.",
+        )
+    token = await create_session_token(user["username"])
+    return {
+        "requires_2fa": False,
+        "token": token,
+        "token_type": "bearer",
+        "user": {k: v for k, v in user.items() if k != "password_strength"},
+        "password_strength": user.get("password_strength"),
+    }
 
 
-@router.api_route("/", methods=["GET", "HEAD"], response_class=FileResponse)
+@router.get("/api/v1/admin/security/me", tags=["Admin — Auth & Security"])
+async def get_my_security(user: dict = Depends(get_current_admin_user)):
+    return {
+        "username": user["username"],
+        "role": user["role"],
+        "is_weak_password": bool(user.get("is_weak_password", False)),
+        "totp_enabled": bool(user.get("totp_enabled", False)),
+    }
+
+
+@router.post("/api/v1/admin/2fa/setup", tags=["Admin — Auth & Security"])
+async def setup_2fa(user: dict = Depends(get_current_admin_user)):
+    from service.qr_generator import generate_qr_base64
+
+    uname = user["username"]
+    secret = generate_totp_secret()
+    uri = get_totp_uri(secret, uname, issuer="KHQR PAY")
+    async with async_session() as db:
+        target = (await db.execute(select(AdminUser).where(AdminUser.username == uname))).scalar_one_or_none()
+        if not target:
+            raise HTTPException(status_code=404, detail="Admin user not found.")
+        if target.totp_enabled:
+            raise HTTPException(status_code=400, detail="2FA is already enabled. Disable it first to reconfigure.")
+        target.totp_secret = secret
+        await db.commit()
+    invalidate_admin_cache()
+    qr_b64 = generate_qr_base64(uri)
+    return {"secret": secret, "otpauth_uri": uri, "qr_base64": qr_b64}
+
+
+@router.post("/api/v1/admin/2fa/enable", tags=["Admin — Auth & Security"])
+async def enable_2fa(payload: TwoFactorCodeRequest, user: dict = Depends(get_current_admin_user)):
+    uname = user["username"]
+    async with async_session() as db:
+        target = (await db.execute(select(AdminUser).where(AdminUser.username == uname))).scalar_one_or_none()
+        if not target or not target.totp_secret:
+            raise HTTPException(status_code=400, detail="Run 2FA setup first.")
+        if not verify_totp_code(target.totp_secret, payload.code):
+            raise HTTPException(status_code=400, detail="Invalid 6-digit authenticator code.")
+        target.totp_enabled = 1
+        await db.commit()
+    invalidate_admin_cache()
+    new_token = await create_session_token(uname)
+    return {"ok": True, "totp_enabled": True, "token": new_token, "message": "2FA enabled successfully!"}
+
+
+@router.post("/api/v1/admin/2fa/disable", tags=["Admin — Auth & Security"])
+async def disable_2fa(payload: TwoFactorDisableRequest, user: dict = Depends(get_current_admin_user)):
+    uname = user["username"]
+    async with async_session() as db:
+        target = (await db.execute(select(AdminUser).where(AdminUser.username == uname))).scalar_one_or_none()
+        if not target:
+            raise HTTPException(status_code=404, detail="Admin user not found.")
+        if not verify_password(payload.password, target.password_hash):
+            raise HTTPException(status_code=401, detail="Incorrect password.")
+        if target.totp_enabled and not verify_totp_code(target.totp_secret or "", payload.code):
+            raise HTTPException(status_code=400, detail="Invalid 6-digit authenticator code.")
+        target.totp_enabled = 0
+        target.totp_secret = ""
+        await db.commit()
+    invalidate_admin_cache()
+    new_token = await create_session_token(uname)
+    return {"ok": True, "totp_enabled": False, "token": new_token, "message": "2FA disabled."}
+
+
+@router.api_route("/", methods=["GET", "HEAD"], response_class=FileResponse, include_in_schema=False)
 async def admin_dashboard_ui():
     return FileResponse(
         "static/index.html",
@@ -415,7 +605,7 @@ async def admin_dashboard_ui():
     )
 
 
-@router.api_route("/favicon.ico", methods=["GET", "HEAD"], response_class=FileResponse)
+@router.api_route("/favicon.ico", methods=["GET", "HEAD"], response_class=FileResponse, include_in_schema=False)
 async def favicon_ico():
     return FileResponse(
         "static/assets/icons/favicon.ico",
@@ -424,7 +614,7 @@ async def favicon_ico():
     )
 
 
-@router.api_route("/apple-touch-icon.png", methods=["GET", "HEAD"], response_class=FileResponse)
+@router.api_route("/apple-touch-icon.png", methods=["GET", "HEAD"], response_class=FileResponse, include_in_schema=False)
 async def apple_touch_icon():
     return FileResponse(
         "static/assets/icons/apple-touch-icon.png",
@@ -433,8 +623,7 @@ async def apple_touch_icon():
     )
 
 
-@router.api_route("/manifest.webmanifest", methods=["GET", "HEAD"], response_class=FileResponse)
-@router.api_route("/manifest.json", methods=["GET", "HEAD"], response_class=FileResponse)
+@router.api_route("/manifest.webmanifest", methods=["GET", "HEAD"], response_class=FileResponse, include_in_schema=False)
 async def pwa_manifest():
     return FileResponse(
         "static/manifest.webmanifest",
@@ -443,7 +632,7 @@ async def pwa_manifest():
     )
 
 
-@router.api_route("/sw.js", methods=["GET", "HEAD"], response_class=FileResponse)
+@router.api_route("/sw.js", methods=["GET", "HEAD"], response_class=FileResponse, include_in_schema=False)
 async def pwa_service_worker():
     return FileResponse(
         "static/sw.js",
@@ -455,30 +644,27 @@ async def pwa_service_worker():
     )
 
 
-# Legacy UI v2 / v3 routes redirect strictly to UI version 1
-@router.api_route("/ui/2", methods=["GET", "HEAD"])
-@router.api_route("/ui/v2", methods=["GET", "HEAD"])
-@router.api_route("/ui/version2", methods=["GET", "HEAD"])
-@router.api_route("/v2", methods=["GET", "HEAD"])
-@router.api_route("/ui/3", methods=["GET", "HEAD"])
-@router.api_route("/ui/v3", methods=["GET", "HEAD"])
-@router.api_route("/ui/version3", methods=["GET", "HEAD"])
-@router.api_route("/v3", methods=["GET", "HEAD"])
-async def redirect_legacy_ui():
-    return RedirectResponse(url="/", status_code=302)
-
-
-@router.get("/api/v1/admin/bootstrap")
-async def get_admin_bootstrap(admin: str = Depends(get_current_admin)):
-    """Single ultra-fast initial payload for instant UI startup."""
+@router.get("/api/v1/admin/bootstrap", tags=["Admin — Dashboard"])
+async def get_admin_bootstrap(user: dict = Depends(get_current_admin_user)):
+    """Single ultra-fast initial payload for instant UI startup (scoped to assigned merchants & API keys)."""
+    allowed = get_allowed_merchant_codes(user)
+    allowed_keys = get_allowed_api_key_ids(user)
+    full_access = not is_restricted_admin(user)
     async with async_session() as db:
-        dashboard = await _build_dashboard_payload(db)
-        merchants_raw = (await db.execute(select(Merchant).order_by(Merchant.created_at.desc()))).scalars().all()
-        keys_raw = (await db.execute(select(ApiKey).order_by(ApiKey.created_at.desc()))).scalars().all()
-        banned_raw = (await db.execute(select(BannedIp).order_by(desc(BannedIp.id)))).scalars().all()
-        settings = await _fetch_settings_payload(db)
+        dashboard = await _build_dashboard_payload(db, allowed_codes=allowed, allowed_key_ids=allowed_keys)
+        m_stmt = select(Merchant).order_by(Merchant.created_at.desc())
+        if allowed is not None:
+            m_stmt = m_stmt.where(_in_or_false(Merchant.code_merchant, allowed))
+        merchants_raw = (await db.execute(m_stmt)).scalars().all()
+        k_stmt = select(ApiKey).order_by(ApiKey.created_at.desc())
+        if allowed_keys is not None:
+            k_stmt = k_stmt.where(_in_or_false(ApiKey.id, allowed_keys))
+        keys_raw = (await db.execute(k_stmt)).scalars().all()
+        banned_raw = (await db.execute(select(BannedIp).order_by(desc(BannedIp.id)))).scalars().all() if full_access else []
+        settings = await _fetch_settings_payload(db) if full_access else {"cors_origins": "*", "db_size_bytes": _get_db_size_bytes()}
 
     return {
+        "current_user": user,
         "dashboard": dashboard,
         "merchants": [_merchant_to_dict(m) for m in merchants_raw],
         "api_keys": [_api_key_to_dict(k) for k in keys_raw],
@@ -495,11 +681,14 @@ async def get_admin_bootstrap(admin: str = Depends(get_current_admin)):
     }
 
 
-@router.get("/api/v1/admin/data")
+@router.get("/api/v1/admin/data", tags=["Admin — Dashboard"])
 async def get_admin_data(
-    admin: str = Depends(get_current_admin),
+    user: dict = Depends(get_current_admin_user),
     include: Optional[str] = Query(default=None, description="Comma-separated: merchants,orders,api_keys,api_logs"),
 ):
+    allowed = get_allowed_merchant_codes(user)
+    allowed_keys = get_allowed_api_key_ids(user)
+    full_access = not is_restricted_admin(user)
     parts = {p.strip() for p in include.split(",")} if include else {"merchants", "orders", "api_keys", "api_logs"}
 
     order_list = []
@@ -509,33 +698,36 @@ async def get_admin_data(
 
     async with async_session() as db:
         if "orders" in parts:
-            orders = (
-                await db.execute(
-                    select(
-                        OrderTracking.id,
-                        OrderTracking.code_merchant,
-                        OrderTracking.amount,
-                        OrderTracking.currency,
-                        OrderTracking.merchant_name,
-                        OrderTracking.status,
-                        OrderTracking.tran_id,
-                        OrderTracking.updated_at,
-                    )
-                    .order_by(desc(OrderTracking.id))
-                    .limit(50)
-                )
-            ).all()
+            o_stmt = select(
+                OrderTracking.id,
+                OrderTracking.code_merchant,
+                OrderTracking.amount,
+                OrderTracking.currency,
+                OrderTracking.merchant_name,
+                OrderTracking.status,
+                OrderTracking.tran_id,
+                OrderTracking.updated_at,
+            )
+            if allowed is not None:
+                o_stmt = o_stmt.where(_in_or_false(OrderTracking.code_merchant, allowed))
+            orders = (await db.execute(o_stmt.order_by(desc(OrderTracking.id)).limit(50))).all()
             order_list = [_order_row_to_dict(o) for o in orders]
 
         if "merchants" in parts:
-            merchants = (await db.execute(select(Merchant).order_by(Merchant.created_at.desc()))).scalars().all()
+            m_stmt = select(Merchant).order_by(Merchant.created_at.desc())
+            if allowed is not None:
+                m_stmt = m_stmt.where(_in_or_false(Merchant.code_merchant, allowed))
+            merchants = (await db.execute(m_stmt)).scalars().all()
             merchant_list = [_merchant_to_dict(m) for m in merchants]
 
         if "api_keys" in parts:
-            api_keys = (await db.execute(select(ApiKey).order_by(ApiKey.created_at.desc()))).scalars().all()
+            k_stmt = select(ApiKey).order_by(ApiKey.created_at.desc())
+            if allowed_keys is not None:
+                k_stmt = k_stmt.where(_in_or_false(ApiKey.id, allowed_keys))
+            api_keys = (await db.execute(k_stmt)).scalars().all()
             api_key_list = [_api_key_to_dict(k) for k in api_keys]
 
-        if "api_logs" in parts:
+        if "api_logs" in parts and full_access:
             api_logs = (await db.execute(select(ApiLog).order_by(ApiLog.created_at.desc()).limit(100))).scalars().all()
             api_log_list = [
                 {
@@ -558,17 +750,21 @@ async def get_admin_data(
     }
 
 
-@router.get("/api/v1/admin/dashboard")
-async def get_admin_dashboard(admin: str = Depends(get_current_admin)):
+@router.get("/api/v1/admin/dashboard", tags=["Admin — Dashboard"])
+async def get_admin_dashboard(user: dict = Depends(get_current_admin_user)):
+    allowed = get_allowed_merchant_codes(user)
+    allowed_keys = get_allowed_api_key_ids(user)
     async with async_session() as db:
-        return await _build_dashboard_payload(db)
+        return await _build_dashboard_payload(db, allowed_codes=allowed, allowed_key_ids=allowed_keys)
 
 
-@router.get("/api/v1/admin/live-status")
-async def get_admin_live_status(admin: str = Depends(get_current_admin)):
+@router.get("/api/v1/admin/live-status", tags=["Admin — Dashboard"])
+async def get_admin_live_status(user: dict = Depends(get_current_admin_user)):
+    allowed = get_allowed_merchant_codes(user)
+    order_filters = [_in_or_false(OrderTracking.code_merchant, allowed)] if allowed is not None else None
     async with async_session() as db:
-        recent_tasks = await _fetch_recent_tasks(db, limit=20)
-        summary = await _fetch_order_summary(db)
+        recent_tasks = await _fetch_recent_tasks(db, limit=20, allowed_codes=allowed)
+        summary = await _fetch_order_summary(db, filters=order_filters)
 
     sys_metrics = get_system_metrics()
     return {
@@ -585,9 +781,9 @@ async def get_admin_live_status(admin: str = Depends(get_current_admin)):
     }
 
 
-@router.get("/api/v1/admin/ledger")
+@router.get("/api/v1/admin/ledger", tags=["Admin — Dashboard"])
 async def get_admin_ledger(
-    admin: str = Depends(get_current_admin),
+    user: dict = Depends(get_current_admin_user),
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     status: Optional[str] = None,
@@ -595,7 +791,10 @@ async def get_admin_ledger(
     search: Optional[str] = None,
     limit: int = Query(default=500, ge=1, le=2000),
 ):
+    allowed = get_allowed_merchant_codes(user)
     filters = []
+    if allowed is not None:
+        filters.append(_in_or_false(OrderTracking.code_merchant, allowed))
     if start_date:
         try:
             start_dt = datetime.fromisoformat(start_date.replace("Z", "+00:00")).replace(tzinfo=None)
@@ -647,11 +846,17 @@ async def get_admin_ledger(
         orders = (await db.execute(query.order_by(desc(OrderTracking.id)).limit(limit))).all()
         order_list = [_order_row_to_dict(o, include_extras=True) for o in orders]
 
-        available_merchants = get_cached_dropdown("ledger_merchants")
-        if available_merchants is None:
-            res = await db.execute(select(func.distinct(OrderTracking.merchant_name)))
+        if allowed is not None:
+            res = await db.execute(
+                select(func.distinct(OrderTracking.merchant_name)).where(_in_or_false(OrderTracking.code_merchant, allowed))
+            )
             available_merchants = sorted([m[0] for m in res.all() if m[0]])
-            set_cached_dropdown("ledger_merchants", available_merchants)
+        else:
+            available_merchants = get_cached_dropdown("ledger_merchants")
+            if available_merchants is None:
+                res = await db.execute(select(func.distinct(OrderTracking.merchant_name)))
+                available_merchants = sorted([m[0] for m in res.all() if m[0]])
+                set_cached_dropdown("ledger_merchants", available_merchants)
 
     return {
         "orders": order_list,
@@ -660,9 +865,9 @@ async def get_admin_ledger(
     }
 
 
-@router.get("/api/v1/admin/analytics")
+@router.get("/api/v1/admin/analytics", tags=["Admin — Analytics & Security"])
 async def get_admin_analytics(
-    admin: str = Depends(get_current_admin),
+    user: dict = Depends(get_current_admin_user),
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     method: Optional[str] = None,
@@ -670,6 +875,7 @@ async def get_admin_analytics(
     search: Optional[str] = None,
     limit: int = Query(default=250, ge=1, le=1000),
 ):
+    _require_full_access(user)
     filters = []
     if start_date:
         try:
@@ -777,8 +983,9 @@ async def get_admin_analytics(
     }
 
 
-@router.delete("/api/v1/admin/analytics/clear")
-async def clear_admin_analytics(admin: str = Depends(get_current_admin)):
+@router.delete("/api/v1/admin/analytics/clear", tags=["Admin — Analytics & Security"])
+async def clear_admin_analytics(user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
     async with async_session() as db:
         await db.execute(delete(ApiLog))
         await db.commit()
@@ -786,8 +993,9 @@ async def clear_admin_analytics(admin: str = Depends(get_current_admin)):
     return {"message": "All API logs cleared."}
 
 
-@router.get("/api/v1/admin/banned_ips")
-async def list_banned_ips(admin: str = Depends(get_current_admin)):
+@router.get("/api/v1/admin/banned_ips", tags=["Admin — Analytics & Security"])
+async def list_banned_ips(user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
     async with async_session() as db:
         rows = (await db.execute(select(BannedIp).order_by(desc(BannedIp.id)))).scalars().all()
     return {
@@ -803,8 +1011,9 @@ async def list_banned_ips(admin: str = Depends(get_current_admin)):
     }
 
 
-@router.post("/api/v1/admin/banned_ips")
-async def ban_ip(payload: BanIpRequest, admin: str = Depends(get_current_admin)):
+@router.post("/api/v1/admin/banned_ips", tags=["Admin — Analytics & Security"])
+async def ban_ip(payload: BanIpRequest, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
     ip = payload.ip_address.strip()
     if not ip:
         raise HTTPException(status_code=400, detail="IP address is required")
@@ -818,8 +1027,9 @@ async def ban_ip(payload: BanIpRequest, admin: str = Depends(get_current_admin))
     return {"message": f"IP {ip} has been banned."}
 
 
-@router.delete("/api/v1/admin/banned_ips/{ban_id}")
-async def unban_ip(ban_id: int, admin: str = Depends(get_current_admin)):
+@router.delete("/api/v1/admin/banned_ips/{ban_id}", tags=["Admin — Analytics & Security"])
+async def unban_ip(ban_id: int, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
     async with async_session() as db:
         row = (await db.execute(select(BannedIp).where(BannedIp.id == ban_id))).scalar_one_or_none()
         if not row:
@@ -831,14 +1041,16 @@ async def unban_ip(ban_id: int, admin: str = Depends(get_current_admin)):
     return {"message": f"IP {ip} has been unbanned."}
 
 
-@router.get("/api/v1/admin/settings")
-async def get_settings(admin: str = Depends(get_current_admin)):
+@router.get("/api/v1/admin/settings", tags=["Admin — Settings & Integrations"])
+async def get_settings(user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
     async with async_session() as db:
         return await _fetch_settings_payload(db)
 
 
-@router.put("/api/v1/admin/settings")
-async def update_settings(payload: SettingsUpdateRequest, admin: str = Depends(get_current_admin)):
+@router.put("/api/v1/admin/settings", tags=["Admin — Settings & Integrations"])
+async def update_settings(payload: SettingsUpdateRequest, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
     async with async_session() as db:
         settings_dict = {
             "cors_origins": payload.cors_origins or "*",
@@ -861,24 +1073,27 @@ async def update_settings(payload: SettingsUpdateRequest, admin: str = Depends(g
     return {"message": "Settings updated successfully"}
 
 
-@router.post("/api/v1/admin/telegram/get-chats")
-async def get_telegram_chats(payload: TelegramGetChatsRequest, admin: str = Depends(get_current_admin)):
+@router.post("/api/v1/admin/telegram/get-chats", tags=["Admin — Settings & Integrations"])
+async def get_telegram_chats(payload: TelegramGetChatsRequest, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
     result = await fetch_telegram_recent_chats(payload.bot_token.strip())
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error", "Failed to fetch chats from Telegram"))
     return result
 
 
-@router.post("/api/v1/admin/telegram/test")
-async def test_telegram_alert(payload: TelegramTestRequest, admin: str = Depends(get_current_admin)):
+@router.post("/api/v1/admin/telegram/test", tags=["Admin — Settings & Integrations"])
+async def test_telegram_alert(payload: TelegramTestRequest, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
     result = await send_test_telegram_message(payload.bot_token.strip(), payload.chat_id.strip())
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error", "Failed to send test message"))
     return {"ok": True, "message": "Test notification sent successfully to Telegram!"}
 
 
-@router.post("/api/v1/admin/telegram/sync")
-async def sync_telegram_merchants(payload: TelegramGetChatsRequest, admin: str = Depends(get_current_admin)):
+@router.post("/api/v1/admin/telegram/sync", tags=["Admin — Settings & Integrations"])
+async def sync_telegram_merchants(payload: TelegramGetChatsRequest, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
     from service.telegram_service import process_telegram_auto_connect
     result = await process_telegram_auto_connect(payload.bot_token.strip())
     if not result.get("ok"):
@@ -886,8 +1101,9 @@ async def sync_telegram_merchants(payload: TelegramGetChatsRequest, admin: str =
     return result
 
 
-@router.post("/api/v1/admin/merchants")
-async def create_merchant(payload: MerchantCreateRequest, admin: str = Depends(get_current_admin)):
+@router.post("/api/v1/admin/merchants", tags=["Admin — Merchants"])
+async def create_merchant(payload: MerchantCreateRequest, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
     async with async_session() as db:
         existing = (
             await db.execute(select(Merchant.code_merchant).where(Merchant.code_merchant == payload.code_merchant))
@@ -911,8 +1127,11 @@ async def create_merchant(payload: MerchantCreateRequest, admin: str = Depends(g
     return {"message": "Merchant created successfully"}
 
 
-@router.put("/api/v1/admin/merchants/{code_merchant}")
-async def update_merchant(code_merchant: str, payload: MerchantUpdateRequest, admin: str = Depends(get_current_admin)):
+@router.put("/api/v1/admin/merchants/{code_merchant}", tags=["Admin — Merchants"])
+async def update_merchant(code_merchant: str, payload: MerchantUpdateRequest, user: dict = Depends(get_current_admin_user)):
+    allowed = get_allowed_merchant_codes(user)
+    if allowed is not None and code_merchant not in allowed:
+        raise HTTPException(status_code=403, detail="You are not assigned to this merchant.")
     async with async_session() as db:
         merchant = (
             await db.execute(select(Merchant).where(Merchant.code_merchant == code_merchant))
@@ -933,8 +1152,9 @@ async def update_merchant(code_merchant: str, payload: MerchantUpdateRequest, ad
     return {"message": "Merchant updated successfully"}
 
 
-@router.post("/api/v1/admin/webhook/test")
-async def test_webhook_endpoint(payload: WebhookTestRequest, admin: str = Depends(get_current_admin)):
+@router.post("/api/v1/admin/webhook/test", tags=["Admin — Settings & Integrations"])
+async def test_webhook_endpoint(payload: WebhookTestRequest, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
     test_data = {
         "event": "webhook.test_ping",
         "invoice_id": 999999,
@@ -965,8 +1185,9 @@ async def test_webhook_endpoint(payload: WebhookTestRequest, admin: str = Depend
         return {"success": False, "status_code": 0, "error": str(e)}
 
 
-@router.post("/api/v1/admin/apikeys")
-async def create_api_key(payload: ApiKeyCreateRequest, admin: str = Depends(get_current_admin)):
+@router.post("/api/v1/admin/apikeys", tags=["Admin — API Keys"])
+async def create_api_key(payload: ApiKeyCreateRequest, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
     async with async_session() as db:
         new_key = ApiKey(
             key_value=f"sk_{secrets.token_urlsafe(32)}",
@@ -979,8 +1200,9 @@ async def create_api_key(payload: ApiKeyCreateRequest, admin: str = Depends(get_
     return {"message": "API Key created successfully"}
 
 
-@router.put("/api/v1/admin/apikeys/{key_id}")
-async def update_api_key(key_id: str, payload: ApiKeyUpdateRequest, admin: str = Depends(get_current_admin)):
+@router.put("/api/v1/admin/apikeys/{key_id}", tags=["Admin — API Keys"])
+async def update_api_key(key_id: str, payload: ApiKeyUpdateRequest, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
     async with async_session() as db:
         key = (await db.execute(select(ApiKey).where(ApiKey.id == key_id))).scalar_one_or_none()
         if not key:
@@ -993,8 +1215,9 @@ async def update_api_key(key_id: str, payload: ApiKeyUpdateRequest, admin: str =
     return {"message": "API Key updated"}
 
 
-@router.delete("/api/v1/admin/apikeys/{key_id}")
-async def delete_api_key(key_id: str, admin: str = Depends(get_current_admin)):
+@router.delete("/api/v1/admin/apikeys/{key_id}", tags=["Admin — API Keys"])
+async def delete_api_key(key_id: str, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
     async with async_session() as db:
         key = (await db.execute(select(ApiKey).where(ApiKey.id == key_id))).scalar_one_or_none()
         if not key:
@@ -1003,6 +1226,217 @@ async def delete_api_key(key_id: str, admin: str = Depends(get_current_admin)):
         await db.commit()
     invalidate_api_keys()
     return {"message": "API Key deleted"}
+
+
+# ------------------------------------------------------------------------------
+# Database Admin User Management Endpoints
+# ------------------------------------------------------------------------------
+class AdminUserCreateRequest(BaseModel):
+    username: str
+    password: str
+    role: str = "ADMIN"
+    assigned_merchants: Optional[list] = None
+    assigned_api_keys: Optional[list] = None
+
+
+class AdminUserUpdateRequest(BaseModel):
+    role: Optional[str] = None
+    status: Optional[str] = None
+    assigned_merchants: Optional[list] = None
+    assigned_api_keys: Optional[list] = None
+
+
+class AdminPasswordResetRequest(BaseModel):
+    password: str
+
+
+@router.get("/api/v1/admin/admins", tags=["Admin — Users"])
+async def list_admin_users(user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
+    async with async_session() as db:
+        rows = (await db.execute(select(AdminUser).order_by(AdminUser.id))).scalars().all()
+    return {
+        "admins": [
+            {
+                "id": a.id,
+                "username": a.username,
+                "role": a.role,
+                "status": a.status,
+                "assigned_merchants": parse_assigned_merchants(getattr(a, "assigned_merchants", "")),
+                "assigned_api_keys": parse_assigned_merchants(getattr(a, "assigned_api_keys", "")),
+                "is_weak_password": bool(getattr(a, "is_weak_password", 0)),
+                "totp_enabled": bool(getattr(a, "totp_enabled", 0)),
+                "created_at": a.created_at.isoformat() if a.created_at else None,
+                "updated_at": a.updated_at.isoformat() if a.updated_at else None,
+            }
+            for a in rows
+        ]
+    }
+
+
+@router.post("/api/v1/admin/admins", tags=["Admin — Users"])
+async def create_admin_user(payload: AdminUserCreateRequest, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
+    username = payload.username.strip()
+    if not username or len(username) < 2:
+        raise HTTPException(status_code=400, detail="Username must be at least 2 characters.")
+    if not payload.password or len(payload.password) < 4:
+        raise HTTPException(status_code=400, detail="Password must be at least 4 characters.")
+
+    role = (payload.role or "ADMIN").upper()
+    assigned = "" if role == "SUPERADMIN" else serialize_assigned_merchants(payload.assigned_merchants)
+    assigned_keys = "" if role == "SUPERADMIN" else serialize_assigned_merchants(payload.assigned_api_keys)
+    strength = evaluate_password_strength(payload.password, username)
+    weak_int = 1 if strength["is_weak"] else 0
+
+    async with async_session() as db:
+        existing = (await db.execute(select(AdminUser).where(AdminUser.username == username))).scalar_one_or_none()
+        if existing:
+            raise HTTPException(status_code=400, detail=f"Admin user '{username}' already exists.")
+        db.add(
+            AdminUser(
+                username=username,
+                password_hash=hash_password(payload.password),
+                role=role,
+                status="ACTIVE",
+                assigned_merchants=assigned,
+                assigned_api_keys=assigned_keys,
+                is_weak_password=weak_int,
+                totp_secret="",
+                totp_enabled=0,
+            )
+        )
+        await db.commit()
+    invalidate_admin_cache()
+    return {
+        "message": f"Admin user '{username}' created successfully.",
+        "username": username,
+        "assigned_merchants": parse_assigned_merchants(assigned),
+        "assigned_api_keys": parse_assigned_merchants(assigned_keys),
+        "is_weak_password": bool(weak_int),
+        "password_strength": strength,
+    }
+
+
+@router.put("/api/v1/admin/admins/{username}", tags=["Admin — Users"])
+async def update_admin_user(
+    username: str,
+    payload: AdminUserUpdateRequest,
+    user: dict = Depends(get_current_admin_user),
+):
+    _require_full_access(user)
+    uname = username.strip()
+    async with async_session() as db:
+        target = (await db.execute(select(AdminUser).where(AdminUser.username == uname))).scalar_one_or_none()
+        if not target:
+            raise HTTPException(status_code=404, detail=f"Admin user '{uname}' not found.")
+
+        if payload.role is not None:
+            target.role = payload.role.upper()
+        if payload.status is not None:
+            new_st = payload.status.upper()
+            if target.status == "ACTIVE" and new_st != "ACTIVE":
+                active_count = (
+                    await db.execute(select(func.count(AdminUser.id)).where(AdminUser.status == "ACTIVE"))
+                ).scalar() or 0
+                if active_count <= 1:
+                    raise HTTPException(status_code=400, detail="Cannot deactivate the last active admin user.")
+            target.status = new_st
+        if payload.assigned_merchants is not None:
+            target.assigned_merchants = (
+                "" if target.role == "SUPERADMIN" else serialize_assigned_merchants(payload.assigned_merchants)
+            )
+        elif target.role == "SUPERADMIN":
+            target.assigned_merchants = ""
+
+        if payload.assigned_api_keys is not None:
+            target.assigned_api_keys = (
+                "" if target.role == "SUPERADMIN" else serialize_assigned_merchants(payload.assigned_api_keys)
+            )
+        elif target.role == "SUPERADMIN":
+            target.assigned_api_keys = ""
+
+        await db.commit()
+        assigned_list = parse_assigned_merchants(target.assigned_merchants)
+        assigned_keys_list = parse_assigned_merchants(target.assigned_api_keys)
+    invalidate_admin_cache()
+    return {
+        "message": f"Admin user '{uname}' updated.",
+        "username": uname,
+        "role": target.role,
+        "status": target.status,
+        "assigned_merchants": assigned_list,
+        "assigned_api_keys": assigned_keys_list,
+    }
+
+
+@router.put("/api/v1/admin/admins/{username}/password", tags=["Admin — Users"])
+async def reset_admin_user_password(
+    username: str,
+    payload: AdminPasswordResetRequest,
+    user: dict = Depends(get_current_admin_user),
+):
+    uname = username.strip()
+    if uname != user["username"]:
+        _require_full_access(user)
+    if not payload.password or len(payload.password) < 4:
+        raise HTTPException(status_code=400, detail="Password must be at least 4 characters.")
+
+    strength = evaluate_password_strength(payload.password, uname)
+    weak_int = 1 if strength["is_weak"] else 0
+
+    async with async_session() as db:
+        target = (await db.execute(select(AdminUser).where(AdminUser.username == uname))).scalar_one_or_none()
+        if not target:
+            raise HTTPException(status_code=404, detail=f"Admin user '{uname}' not found.")
+        target.password_hash = hash_password(payload.password)
+        target.is_weak_password = weak_int
+        target.status = "ACTIVE"
+        await db.commit()
+    invalidate_admin_cache()
+    resp = {
+        "message": f"Password reset for admin '{uname}'.",
+        "username": uname,
+        "is_weak_password": bool(weak_int),
+        "password_strength": strength,
+    }
+    if uname == user["username"]:
+        resp["token"] = await create_session_token(uname)
+    return resp
+
+
+@router.delete("/api/v1/admin/admins/{username}/2fa", tags=["Admin — Users"])
+async def admin_reset_user_2fa(username: str, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
+    uname = username.strip()
+    async with async_session() as db:
+        target = (await db.execute(select(AdminUser).where(AdminUser.username == uname))).scalar_one_or_none()
+        if not target:
+            raise HTTPException(status_code=404, detail=f"Admin user '{uname}' not found.")
+        target.totp_enabled = 0
+        target.totp_secret = ""
+        await db.commit()
+    invalidate_admin_cache()
+    return {"message": f"2FA reset for admin '{uname}'.", "username": uname}
+
+
+@router.delete("/api/v1/admin/admins/{username}", tags=["Admin — Users"])
+async def delete_admin_user(username: str, user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
+    uname = username.strip()
+    async with async_session() as db:
+        target = (await db.execute(select(AdminUser).where(AdminUser.username == uname))).scalar_one_or_none()
+        if not target:
+            raise HTTPException(status_code=404, detail=f"Admin user '{uname}' not found.")
+        active_count = (
+            await db.execute(select(func.count(AdminUser.id)).where(AdminUser.status == "ACTIVE"))
+        ).scalar() or 0
+        if target.status == "ACTIVE" and active_count <= 1:
+            raise HTTPException(status_code=400, detail="Cannot delete the last active admin user.")
+        await db.delete(target)
+        await db.commit()
+    invalidate_admin_cache()
+    return {"message": f"Admin user '{uname}' deleted."}
 
 
 # ------------------------------------------------------------------------------
@@ -1073,13 +1507,15 @@ async def _get_local_version_info() -> dict:
     }
 
 
-@router.get("/api/v1/admin/version")
-async def get_app_version(admin: str = Depends(get_current_admin)):
+@router.get("/api/v1/admin/version", tags=["Admin — Updates"])
+async def get_app_version(user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
     return await _get_local_version_info()
 
 
-@router.get("/api/v1/admin/check-update")
-async def check_for_update(admin: str = Depends(get_current_admin)):
+@router.get("/api/v1/admin/check-update", tags=["Admin — Updates"])
+async def check_for_update(user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
     info = await _get_local_version_info()
     branch = info["branch"]
     result = {
@@ -1153,8 +1589,9 @@ async def _delayed_systemd_restart():
     await _run_cmd("systemctl", "restart", "aba-payway", timeout=10.0)
 
 
-@router.post("/api/v1/admin/apply-update")
-async def apply_app_update(admin: str = Depends(get_current_admin)):
+@router.post("/api/v1/admin/apply-update", tags=["Admin — Updates"])
+async def apply_app_update(user: dict = Depends(get_current_admin_user)):
+    _require_full_access(user)
     if _update_lock.locked():
         raise HTTPException(status_code=409, detail="An update is already running.")
 

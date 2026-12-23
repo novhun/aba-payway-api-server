@@ -13,7 +13,7 @@ from service.playwright_worker import run_payment_worker
 from router.security import verify_api_key
 from fastapi import Depends
 
-router = APIRouter(prefix="/api/v1/payment")
+router = APIRouter(prefix="/api/v1/payment", tags=["Payments"])
 
 @router.post("/create", dependencies=[Depends(verify_api_key)])
 async def create_payment_invoice(payload: CheckoutRequest, background_tasks: BackgroundTasks):

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'payway-admin-v4';
+const CACHE_NAME = 'khqr-pay-v11';
 const STATIC_ASSETS = [
   '/',
   '/manifest.webmanifest',

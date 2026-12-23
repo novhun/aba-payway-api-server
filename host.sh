@@ -435,43 +435,100 @@ print_and_copy_credentials() {
     echo -e "${CYAN}==============================================================================${NC}"
 }
 
-# Generate & save a fresh random admin password (and restart active service)
-reset_admin_password() {
-    check_root
+# Run manage_admin.py in the right runtime (Docker, venv, or system python3)
+run_manage_admin() {
     ensure_project_files
+    cd "$APP_DIR"
+    if command -v docker &>/dev/null && [ -n "$(docker compose ps -q payway-api 2>/dev/null)" ]; then
+        docker compose exec -T payway-api python3 manage_admin.py "$@"
+    elif [ -x "$APP_DIR/venv/bin/python" ]; then
+        "$APP_DIR/venv/bin/python" "$APP_DIR/manage_admin.py" "$@"
+    else
+        python3 "$APP_DIR/manage_admin.py" "$@"
+    fi
+}
 
-    local env_file="$APP_DIR/.env"
-    if [ ! -f "$env_file" ]; then
-        if [ -f "$APP_DIR/.env.example" ]; then
-            cp "$APP_DIR/.env.example" "$env_file"
+# Generate & reset admin password in DATABASE (and sync .env if matching default admin)
+reset_admin_password() {
+    ensure_project_files
+    local target_user="${1:-}"
+    local custom_pass="${2:-}"
+
+    local env_user
+    env_user="$(get_env_var ADMIN_USERNAME)"
+    env_user="${env_user:-admin}"
+
+    if [ -z "$target_user" ]; then
+        if [ -t 0 ] && [ "$AUTO_DEPLOY" != "1" ]; then
+            read -p "Admin username to reset [default: $env_user]: " input_u
+            target_user="${input_u:-$env_user}"
         else
-            touch "$env_file"
+            target_user="$env_user"
         fi
     fi
 
-    local cur_user
-    cur_user="$(get_env_var ADMIN_USERNAME)"
-    cur_user="${cur_user:-admin}"
-    local new_pass
-    new_pass="$(generate_secure_password 20)"
-
-    set_env_var "ADMIN_USERNAME" "$cur_user"
-    set_env_var "ADMIN_PASSWORD" "$new_pass"
-    GENERATED_ADMIN_USER="$cur_user"
-    GENERATED_ADMIN_PASS="$new_pass"
-
-    echo -e "${GREEN}✅ Generated a new strong Admin password!${NC}"
-
-    cd "$APP_DIR"
-    if command -v docker &>/dev/null && [ "$(docker compose ps -q payway-api 2>/dev/null)" ]; then
-        echo -e "${BLUE}🐳 Restarting Docker container to apply new password...${NC}"
-        docker compose up -d --force-recreate >/dev/null 2>&1 || docker compose restart >/dev/null 2>&1 || true
-    elif systemctl is-active --quiet aba-payway 2>/dev/null; then
-        echo -e "${BLUE}🔄 Restarting Systemd service to apply new password...${NC}"
-        systemctl restart aba-payway || true
+    local new_pass="$custom_pass"
+    if [ -z "$new_pass" ]; then
+        new_pass="$(generate_secure_password 20)"
     fi
 
-    print_and_copy_credentials "$cur_user" "$new_pass"
+    if run_manage_admin reset "$target_user" "$new_pass"; then
+        echo -e "${GREEN}✅ Password updated in database for '${target_user}'!${NC}"
+    else
+        echo -e "${YELLOW}⚠️ Database helper failed — updating .env only.${NC}"
+    fi
+
+    # Sync .env when resetting the configured .env admin account
+    if [ "$target_user" = "$env_user" ]; then
+        local env_file="$APP_DIR/.env"
+        if [ ! -f "$env_file" ] && [ -f "$APP_DIR/.env.example" ]; then
+            cp "$APP_DIR/.env.example" "$env_file"
+        fi
+        set_env_var "ADMIN_USERNAME" "$target_user"
+        set_env_var "ADMIN_PASSWORD" "$new_pass"
+    fi
+
+    GENERATED_ADMIN_USER="$target_user"
+    GENERATED_ADMIN_PASS="$new_pass"
+    print_and_copy_credentials "$target_user" "$new_pass"
+}
+
+# Create a new database admin user from CLI
+create_new_admin_cli() {
+    ensure_project_files
+    local new_user="${1:-}"
+    local new_pass="${2:-}"
+    local role="${3:-ADMIN}"
+
+    if [ -z "$new_user" ]; then
+        read -p "Enter new admin username: " new_user
+    fi
+    if [ -z "$new_user" ]; then
+        echo -e "${RED}❌ Username cannot be empty.${NC}"
+        return 1
+    fi
+
+    if [ -z "$new_pass" ] && [ -t 0 ] && [ "$AUTO_DEPLOY" != "1" ]; then
+        read -p "Enter password [press Enter to auto-generate strong password]: " input_p
+        new_pass="${input_p:-}"
+    fi
+    if [ -z "$new_pass" ]; then
+        new_pass="$(generate_secure_password 20)"
+    fi
+
+    if run_manage_admin create "$new_user" "$new_pass" --role "$role"; then
+        print_and_copy_credentials "$new_user" "$new_pass"
+    else
+        return 1
+    fi
+}
+
+# List all database admin users
+list_admins_cli() {
+    ensure_project_files
+    echo -e "\n${CYAN}--- Database Admin Users (admin_user table) ---${NC}"
+    run_manage_admin list
+    echo ""
 }
 
 # Configure Environment Variables (.env)
@@ -1050,13 +1107,15 @@ main_menu() {
         echo -e " ${GREEN}8)${NC} 📜 View Live Logs (Auto-detects Docker or Systemd)"
         echo -e " ${GREEN}9)${NC} 📥 Update Code & Rebuild (Git Pull + Auto-reload)"
         echo -e " ${GREEN}10)${NC} 🩺 Check Health & Status (System, Ports, API)"
-        echo -e " ${GREEN}11)${NC} 🔑 Generate New Admin Password & Copy"
+        echo -e " ${GREEN}11)${NC} 🔑 Reset Admin Password (Database + Copy)"
         echo -e " ${GREEN}12)${NC} ⚡ Auto-Deploy (Docker + Gen Admin Password + Copy)"
         echo -e " ${GREEN}13)${NC} 📋 Show URLs & Admin Credentials (Copy Password)"
         echo -e " ${GREEN}14)${NC} 💻 Install Global 'khqr' CLI Command"
+        echo -e " ${GREEN}15)${NC} 👤 Create New Admin User (Database + Copy Password)"
+        echo -e " ${GREEN}16)${NC} 📜 List Database Admin Users"
         echo -e " ${RED}0)${NC} 🚪 Exit"
         echo -e "${CYAN}------------------------------------------------------------------------------${NC}"
-        read -p "Select an option [0-14]: " choice
+        read -p "Select an option [0-16]: " choice
 
         case $choice in
             1)
@@ -1116,12 +1175,20 @@ main_menu() {
                 install_khqr_cli
                 read -p "Press Enter to return to menu..."
                 ;;
+            15)
+                create_new_admin_cli
+                read -p "Press Enter to return to menu..."
+                ;;
+            16)
+                list_admins_cli
+                read -p "Press Enter to return to menu..."
+                ;;
             0)
                 echo -e "${GREEN}👋 Exiting... Have a great day!${NC}"
                 exit 0
                 ;;
             *)
-                echo -e "${RED}❌ Invalid option. Please select 0-14.${NC}"
+                echo -e "${RED}❌ Invalid option. Please select 0-16.${NC}"
                 sleep 1
                 ;;
         esac
@@ -1144,10 +1211,13 @@ print_help() {
     echo -e "  ${GREEN}khqr 8${NC}  | logs             View live logs (Docker or Systemd)"
     echo -e "  ${GREEN}khqr 9${NC}  | update, pull, -u Git pull & rebuild/restart active service"
     echo -e "  ${GREEN}khqr 10${NC} | status, health   Check system, packages, service & /status API"
-    echo -e "  ${GREEN}khqr 11${NC} | password, pass   Generate new strong ADMIN_PASSWORD, copy & restart"
+    echo -e "  ${GREEN}khqr 11${NC} | password [u] [p] Reset admin password in DB, copy & sync"
     echo -e "  ${GREEN}khqr 12${NC} | auto, -a         Non-interactive auto deploy (Docker + gen password + copy)"
     echo -e "  ${GREEN}khqr 13${NC} | info, creds      Show URLs & Admin credentials (+ copy password)"
-    echo -e "  ${GREEN}khqr 14${NC} | install          Install global 'khqr' command (/usr/local/bin/khqr)"
+    echo -e "  ${GREEN}khqr 14${NC} | install          Install global 'khqr' command"
+    echo -e "  ${GREEN}khqr 15${NC} | create-admin [u] [p] Create new admin user in database (+ copy password)"
+    echo -e "  ${GREEN}khqr 16${NC} | admins, admin-list List all database admin users"
+    echo -e "  ${GREEN}khqr delete-admin <u>${NC}      Delete an admin user from database"
     echo -e "  ${GREEN}khqr start${NC}                 Start deployed service"
     echo -e "  ${GREEN}khqr auto-native${NC}           Non-interactive auto deploy (Native Systemd + gen password)"
 }
@@ -1216,7 +1286,19 @@ case "$cmd" in
         exit 0
         ;;
     11|password|pass|reset-password|gen-password|--reset-password|--gen-password)
-        reset_admin_password
+        reset_admin_password "${2:-}" "${3:-}"
+        exit 0
+        ;;
+    15|create-admin|admin-create|add-admin|--create-admin)
+        create_new_admin_cli "${2:-}" "${3:-}" "${4:-ADMIN}"
+        exit 0
+        ;;
+    16|admins|admin-list|list-admins|--admins)
+        list_admins_cli
+        exit 0
+        ;;
+    delete-admin|admin-delete|--delete-admin)
+        run_manage_admin delete "${2:-}"
         exit 0
         ;;
     12|auto|auto-docker|--auto|--auto-docker|-a)

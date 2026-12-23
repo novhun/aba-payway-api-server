@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <title>PayWay Admin — Command Center</title>
-  <meta name="description" content="Fast ABA PayWay KHQR automation engine and real-time admin dashboard.">
+  <title>KHQR PAY — Command Center</title>
+  <meta name="description" content="Fast KHQR PAY automation engine and real-time admin dashboard.">
   <meta name="theme-color" content="#070b14">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="PayWay Admin">
+  <meta name="apple-mobile-web-app-title" content="KHQR PAY">
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
   <link rel="icon" type="image/png" sizes="32x32" href="/assets/icons/favicon-32.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/assets/icons/icon-192.png">
@@ -1222,6 +1222,7 @@
     // Global App State
     const state = {
       token: localStorage.getItem('adminToken') || null,
+      currentUser: null,
       lang: localStorage.getItem('ui_lang') || 'en',
       theme: localStorage.getItem('ui_theme') || 'dark',
       color: localStorage.getItem('ui_color') || '#6366f1',
@@ -1248,6 +1249,9 @@
       },
       merchants: [],
       api_keys: [],
+      admins: [],
+      userSearch: '',
+      userRoleFilter: 'ALL',
       banned_ips: [],
       settings: {
         cors_origins: '*', telegram_bot_token: '', telegram_chat_id: '',
@@ -1265,7 +1269,7 @@
       taskSearch: '',
       taskPage: 1,
       qr: { invoiceId: null, apiKey: null, countdown: null, status: null, code_merchant: '', currency: 'USD', amount: '1.00', api_key: '' },
-      docs: { endpoint: 'create', langTab: 'live', apiKey: '', invoiceId: '', payload: '{\n  "code_merchant": "aba_merchant_1",\n  "amount": "1.50",\n  "currency": "USD",\n  "callback_url": "https://your-site.com/api/payway-webhook"\n}', result: null, resultMs: null, testing: false, webhookEvent: 'payment.success', webhookLang: 'node', webhookTestUrl: '', webhookTestRes: null, webhookTesting: false },
+      docs: { endpoint: 'create', langTab: 'live', apiKey: '', invoiceId: '', payload: '{\n  "code_merchant": "aba_merchant_1",\n  "amount": "1.50",\n  "currency": "USD",\n  "callback_url": "https://your-site.com/api/payway-webhook"\n}', result: null, resultMs: null, testing: false, webhookEvent: 'payment.success', webhookLang: 'node', webhookTestUrl: '', webhookTestRes: null, webhookTesting: false, exportFormat: 'md', includeKey: false },
       tgMode: 'auto',
       botProfile: null,
       detectedChats: [],
@@ -1274,6 +1278,7 @@
       confirm: null,
       cmdOpen: false,
       cmdQuery: '',
+      login2fa: null,
       pwaPrompt: null,
       update: { checking: false, updating: false, checked: false, info: null, logs: null, error: null },
       loginError: '',
@@ -1326,10 +1331,15 @@
       });
     }
 
+    function authHeader(token) {
+      if (!token) return '';
+      return token.startsWith('kp1.') ? `Bearer ${token}` : `Basic ${token}`;
+    }
+
     // Fast authenticated fetch wrapper
     async function api(url, opts = {}) {
       const headers = { ...(opts.headers || {}) };
-      if (state.token) headers['Authorization'] = `Basic ${state.token}`;
+      if (state.token) headers['Authorization'] = authHeader(state.token);
       if (opts.json !== undefined) {
         headers['Content-Type'] = 'application/json';
         opts.body = JSON.stringify(opts.json);
@@ -1380,6 +1390,7 @@
       render();
       try {
         const d = await api('/api/v1/admin/bootstrap');
+        state.currentUser = d.current_user || null;
         state.dashboard = d.dashboard || state.dashboard;
         state.merchants = d.merchants || [];
         state.api_keys = d.api_keys || [];
@@ -1399,8 +1410,10 @@
         if (!state.docs.apiKey && activeK) state.docs.apiKey = activeK.key_value;
         if (!state.docs.invoiceId && state.dashboard.recent_tasks?.length) state.docs.invoiceId = String(state.dashboard.recent_tasks[0].id);
 
-        // Lazy background version info fetch
-        api('/api/v1/admin/version').then(v => { state.update.info = v; if (state.view === 'settings') render(); const el = document.getElementById('sidebar-ver-text'); if (el) el.textContent = `${v.current_version} · ${v.current_commit}`; }).catch(() => {});
+        // Lazy background version info fetch (SUPERADMIN only)
+        if (!isRestrictedUser()) {
+          api('/api/v1/admin/version').then(v => { state.update.info = v; if (state.view === 'settings') render(); const el = document.getElementById('sidebar-ver-text'); if (el) el.textContent = `${v.current_version} · ${v.current_commit}`; }).catch(() => {});
+        }
 
         // Lazy background auto-fetch bot profile if token configured
         if (state.settings.telegram_bot_token && !state.botProfile) {
@@ -1479,6 +1492,83 @@
         state.loading = false;
         render();
       }
+    }
+
+    async function fetchAdmins() {
+      try {
+        const d = await api('/api/v1/admin/admins');
+        state.admins = d.admins || [];
+        state.loadedAt.users = Date.now();
+        render();
+      } catch (e) { if (e.message !== 'Unauthorized') toast(e.message, 'error'); }
+    }
+
+    function isRestrictedUser() {
+      const u = state.currentUser;
+      if (!u) return false;
+      return (u.role || '').toUpperCase() !== 'SUPERADMIN';
+    }
+
+    function buildMerchantCheckboxes(selectedCodes = [], prefix = 'm-assign') {
+      if (!state.merchants || !state.merchants.length) {
+        return `<div class="hint">${esc(tr('no_merchants', 'No merchants found'))}</div>`;
+      }
+      const sel = new Set(selectedCodes || []);
+      return `
+        <div class="row-between" style="margin-bottom:8px">
+          <span class="hint">${esc(tr('assign_hint', 'Select which merchants this ADMIN can access (unchecked = none).'))}</span>
+          <div class="row" style="gap:4px">
+            <button type="button" class="btn btn-sm btn-ghost" data-action="assign-all" data-prefix="${esc(prefix)}">${esc(tr('select_all_btn', 'Select All'))}</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-action="assign-none" data-prefix="${esc(prefix)}">${esc(tr('clear_all_btn', 'Clear All'))}</button>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px;max-height:175px;overflow-y:auto;padding:8px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2)">
+          ${state.merchants.map(m => `
+            <label style="display:flex;align-items:center;gap:9px;font-size:13px;cursor:pointer;padding:4px 6px;border-radius:7px">
+              <input type="checkbox" class="${esc(prefix)}-cb" value="${esc(m.code_merchant)}" ${sel.has(m.code_merchant) ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--accent)">
+              <b class="truncate" style="flex:1">${esc(m.name)}</b>
+              <span class="code-chip" style="font-size:11px">${esc(m.code_merchant)}</span>
+            </label>`).join('')}
+        </div>`;
+    }
+
+    function buildApiKeyCheckboxes(selectedIds = [], prefix = 'k-assign') {
+      if (!state.api_keys || !state.api_keys.length) {
+        return `<div class="hint">${esc(tr('no_apikeys_short', 'No API keys found.'))}</div>`;
+      }
+      const sel = new Set(selectedIds || []);
+      return `
+        <div class="row-between" style="margin-bottom:8px">
+          <span class="hint">${esc(tr('assign_keys_hint', 'Select which API keys this ADMIN can see & use (unchecked = none).'))}</span>
+          <div class="row" style="gap:4px">
+            <button type="button" class="btn btn-sm btn-ghost" data-action="assign-all" data-prefix="${esc(prefix)}">${esc(tr('select_all_btn', 'Select All'))}</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-action="assign-none" data-prefix="${esc(prefix)}">${esc(tr('clear_all_btn', 'Clear All'))}</button>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px;max-height:175px;overflow-y:auto;padding:8px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2)">
+          ${state.api_keys.map(k => `
+            <label style="display:flex;align-items:center;gap:9px;font-size:13px;cursor:pointer;padding:4px 6px;border-radius:7px">
+              <input type="checkbox" class="${esc(prefix)}-cb" value="${esc(k.id)}" ${sel.has(k.id) ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--accent)">
+              <b class="truncate" style="flex:1">${esc(k.name)}</b>
+              <span class="code-chip" style="font-size:11px">${esc(String(k.id).slice(0, 8))}</span>
+            </label>`).join('')}
+        </div>`;
+    }
+
+    function currentUsername() {
+      if (state.currentUser?.username) return state.currentUser.username;
+      if (!state.token) return '';
+      try {
+        const decoded = atob(state.token);
+        return decoded.split(':')[0] || '';
+      } catch (_) { return ''; }
+    }
+
+    function genStrongPassword(len = 20) {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#_-';
+      const arr = new Uint8Array(len);
+      crypto.getRandomValues(arr);
+      return Array.from(arr, n => chars[n % chars.length]).join('');
     }
 
     async function fetchSettings() {
@@ -1606,6 +1696,7 @@
       if (view === 'merchants' && age('merchants') > 8000) fetchMerchantsAndKeys();
       if (view === 'logs' && age('logs') > 4000) fetchAnalytics(state.analytics.logs.length > 0);
       if (view === 'settings' && age('settings') > 8000) fetchSettings();
+      if (view === 'users' && age('users') > 4000) fetchAdmins();
     }
 
     // Status Badge Helper (fully localized)
@@ -1650,11 +1741,26 @@
       <div class="login-screen">
         <div class="login-card">
           <div class="login-brand">
-            <img class="brand-mark" src="/assets/icons/icon-192.png" alt="PayWay KHQR" style="padding:0;background:transparent;object-fit:contain">
-            <h1 class="login-title">PayWay Command Center</h1>
+            <img class="brand-mark" src="/assets/icons/icon-192.png" alt="KHQR PAY" style="padding:0;background:transparent;object-fit:contain">
+            <h1 class="login-title">KHQR PAY Command Center</h1>
             <p class="login-sub">${esc(tr('login_sub', 'Ultra-fast KHQR Automation Engine · UI v1'))}</p>
           </div>
           ${state.loginError ? `<div class="login-err">${esc(state.loginError)}</div>` : ''}
+          ${state.login2fa ? `
+          <form id="login-2fa-form">
+            <div class="alert-box info mb-16" style="font-size:12.5px">
+              <div class="row" style="gap:8px">${ic('shield', 'ic-sm')}<span>${esc(tr('enter_2fa_hint', 'Enter the 6-digit code from your authenticator app for'))} <b>${esc(state.login2fa.username)}</b>.</span></div>
+            </div>
+            <div class="field">
+              <label class="label">${esc(tr('totp_code_label', '6-Digit 2FA Code'))}</label>
+              <input class="input mono" id="login-otp" type="text" name="otp_code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" placeholder="000000" required autocomplete="one-time-code" autofocus style="text-align:center;font-size:22px;letter-spacing:6px;height:52px">
+            </div>
+            <button type="submit" class="btn btn-primary btn-lg btn-block mt-16" ${state.loginBusy ? 'disabled' : ''}>
+              ${state.loginBusy ? ic('refresh', 'ic-sm spin') : ic('shield', 'ic-sm')}
+              ${esc(tr('verify_2fa_btn', 'Verify & Sign In'))}
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm btn-block mt-8" data-action="cancel-2fa">${esc(tr('back_to_login', 'Back to sign in'))}</button>
+          </form>` : `
           <form id="login-form">
             <div class="field">
               <label class="label">${esc(tr('username', 'Username'))}</label>
@@ -1675,7 +1781,7 @@
               ${state.loginBusy ? ic('refresh', 'ic-sm spin') : ic('bolt', 'ic-sm')}
               ${state.loginBusy ? esc(tr('signing_in', 'Signing in...')) : esc(tr('sign_in', 'Sign In to Dashboard'))}
             </button>
-          </form>
+          </form>`}
           <div class="row-between mt-16" style="padding-top:14px;border-top:1px solid var(--border);gap:10px">
             <div class="pills">
               <button type="button" class="pill ${state.theme === 'dark' ? 'active' : ''}" data-action="set-theme" data-val="dark">Dark</button>
@@ -2182,6 +2288,16 @@
             </table></div></div>`;
 
       return `
+        ${isRestrictedUser() ? `
+          <div class="alert-box info mb-16">
+            <div class="row">
+              ${ic('shield', 'ic-sm')}
+              <span>${esc(tr('scoped_banner', 'Viewing assigned merchants only:'))}</span>
+              ${(Array.isArray(state.currentUser?.assigned_merchants) && state.currentUser.assigned_merchants.length > 0)
+                ? state.currentUser.assigned_merchants.map(c => `<span class="badge b-accent mono">${esc(c)}</span>`).join('')
+                : `<span class="badge b-neutral">${esc(tr('none_assigned', 'None assigned'))}</span>`}
+            </div>
+          </div>` : ''}
         <div class="card card-pad mb-16">
           <div class="row-between">
             <div class="row" style="flex:1">
@@ -2199,7 +2315,7 @@
                 <button class="pill ${state.merchantViewMode === 'table' ? 'active' : ''}" data-action="merchant-view-mode" data-val="table" title="${esc(tr('view_table', 'Table View'))}">${ic('list', 'ic-sm')}</button>
               </div>
               <button class="btn btn-sm" data-action="refresh-merchants" title="${esc(tr('refresh', 'Refresh'))}">${ic('refresh', 'ic-sm')}</button>
-              <button class="btn btn-primary" data-action="open-merchant">${ic('plus', 'ic-sm')}${esc(tr('add_merchant', 'Add Merchant'))}</button>
+              ${!isRestrictedUser() ? `<button class="btn btn-primary" data-action="open-merchant">${ic('plus', 'ic-sm')}${esc(tr('add_merchant', 'Add Merchant'))}</button>` : ''}
             </div>
           </div>
         </div>
@@ -2355,16 +2471,30 @@
 
       return `
         <div class="card card-pad mb-16">
-          <div class="row-between">
+          <div class="row-between" style="gap:12px">
             <div class="row">
               <span class="badge b-accent">${esc(tr('auth_header', 'Auth Header'))}</span>
               <span class="code-chip">X-API-Key: ${esc(d.apiKey ? d.apiKey.slice(0, 12) + '••••' : 'YOUR_API_KEY')}</span>
               <button class="btn btn-sm btn-ghost" data-action="copy" data-val="X-API-Key: ${esc(d.apiKey || 'YOUR_API_KEY')}">${ic('copy', 'ic-sm')}${esc(tr('copy_btn', 'Copy'))}</button>
             </div>
-            <select class="select select-sm" id="docs-apikey" style="width:210px">
-              <option value="">${esc(tr('select_active_apikey', 'Select API Key...'))}</option>
-              ${activeKeys.map(k => `<option value="${esc(k.key_value)}" ${d.apiKey === k.key_value ? 'selected' : ''}>${esc(k.name)}</option>`).join('')}
-            </select>
+            <div class="row">
+              <select class="select select-sm" id="docs-apikey" style="width:185px">
+                <option value="">${esc(tr('select_active_apikey', 'Select API Key...'))}</option>
+                ${activeKeys.map(k => `<option value="${esc(k.key_value)}" ${d.apiKey === k.key_value ? 'selected' : ''}>${esc(k.name)}</option>`).join('')}
+              </select>
+              <label class="switch" style="font-size:12px" title="${esc(tr('include_api_key', 'Include selected API key'))}">
+                <input type="checkbox" id="docs-include-key" ${d.includeKey ? 'checked' : ''}>
+                <span class="switch-track"></span>
+                <span>${esc(tr('include_api_key', 'Include key'))}</span>
+              </label>
+              <select class="select select-sm" id="docs-export-format" style="width:170px">
+                <option value="md" ${(d.exportFormat || 'md') === 'md' ? 'selected' : ''}>${esc(tr('fmt_md', 'Markdown (.md)'))}</option>
+                <option value="json" ${d.exportFormat === 'json' ? 'selected' : ''}>${esc(tr('fmt_json', 'OpenAPI JSON (.json)'))}</option>
+                <option value="doc" ${d.exportFormat === 'doc' ? 'selected' : ''}>${esc(tr('fmt_doc', 'Word Doc (.doc)'))}</option>
+                <option value="pdf" ${d.exportFormat === 'pdf' ? 'selected' : ''}>${esc(tr('fmt_pdf', 'PDF Document (.pdf)'))}</option>
+              </select>
+              <button type="button" class="btn btn-primary btn-sm" data-action="docs-export">${ic('download', 'ic-sm')}${esc(tr('export_docs', 'Download Docs'))}</button>
+            </div>
           </div>
         </div>
 
@@ -2503,6 +2633,142 @@
                 <pre>${esc(whReceiver)}</pre>
               </div>
             </div>
+          </div>
+        </div>`;
+    }
+
+    // Admin Users Management Page
+    function buildUsersPage() {
+      const me = currentUsername();
+      const q = state.userSearch.trim().toLowerCase();
+      const list = state.admins || [];
+      const filtered = list.filter(u => {
+        if (state.userRoleFilter !== 'ALL' && u.role !== state.userRoleFilter) return false;
+        if (q && !(u.username || '').toLowerCase().includes(q)) return false;
+        return true;
+      });
+      const activeCount = list.filter(u => u.status === 'ACTIVE').length;
+      const superCount = list.filter(u => u.role === 'SUPERADMIN').length;
+
+      return `
+        <div class="grid grid-3 mb-16">
+          <div class="card kpi-card card-hover" style="--kpi-c:#6366f1">
+            <div class="kpi-top">
+              <div>
+                <div class="kpi-label">${esc(tr('total_admins', 'Total Admins'))}</div>
+                <div class="kpi-val tabular">${fmtNum(list.length)}</div>
+              </div>
+              <div class="kpi-icon">${ic('user')}</div>
+            </div>
+          </div>
+          <div class="card kpi-card card-hover" style="--kpi-c:#10b981">
+            <div class="kpi-top">
+              <div>
+                <div class="kpi-label">${esc(tr('active_admins', 'Active Admins'))}</div>
+                <div class="kpi-val tabular" style="color:var(--success)">${fmtNum(activeCount)}</div>
+              </div>
+              <div class="kpi-icon">${ic('checkCircle')}</div>
+            </div>
+          </div>
+          <div class="card kpi-card card-hover" style="--kpi-c:#a855f7">
+            <div class="kpi-top">
+              <div>
+                <div class="kpi-label">${esc(tr('superadmins', 'Superadmins'))}</div>
+                <div class="kpi-val tabular" style="color:var(--purple)">${fmtNum(superCount)}</div>
+              </div>
+              <div class="kpi-icon">${ic('shield')}</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card card-pad mb-16">
+          <div class="row-between">
+            <div class="row" style="flex:1">
+              <div class="input-icon-wrap" style="flex:1;max-width:260px">
+                ${ic('search', 'ic-sm')}
+                <input class="input" id="user-search" value="${esc(state.userSearch)}" placeholder="${esc(tr('search_users', 'Search username...'))}">
+              </div>
+              <div class="pills">
+                ${['ALL', 'SUPERADMIN', 'ADMIN'].map(r => `<button type="button" class="pill ${state.userRoleFilter === r ? 'active' : ''}" data-action="user-role-filter" data-val="${r}">${esc(r === 'ALL' ? tr('all_word', 'ALL') : r)}</button>`).join('')}
+              </div>
+            </div>
+            <div class="row">
+              <button type="button" class="btn btn-sm" data-action="refresh-admins" title="${esc(tr('refresh', 'Refresh'))}">${ic('refresh', 'ic-sm')}</button>
+              <button type="button" class="btn btn-primary" data-action="open-create-admin">${ic('plus', 'ic-sm')}${esc(tr('add_admin', 'Add Admin'))}</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3 class="card-title">${ic('shield', 'ic-sm')}${esc(tr('admin_users_title', 'Admin Users'))}</h3>
+            <span class="hint mono">PBKDF2-SHA256 &bull; DB Auth</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>${esc(tr('id', 'ID'))}</th>
+                  <th>${esc(tr('username', 'Username'))}</th>
+                  <th>${esc(tr('role_col', 'Role'))}</th>
+                  <th>${esc(tr('assigned_merchants_col', 'Assigned Merchants'))}</th>
+                  <th>${esc(tr('assigned_api_keys_col', 'Assigned API Keys'))}</th>
+                  <th>${esc(tr('status', 'Status'))}</th>
+                  <th>${esc(tr('updated', 'Updated At'))}</th>
+                  <th style="text-align:right">${esc(tr('actions_col', 'Actions'))}</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${filtered.length ? filtered.map(u => {
+                  const initial = (u.username || 'A').slice(0, 1).toUpperCase();
+                  const isMe = u.username === me;
+                  const am = Array.isArray(u.assigned_merchants) ? u.assigned_merchants : [];
+                  const ak = Array.isArray(u.assigned_api_keys) ? u.assigned_api_keys : [];
+                  return `<tr>
+                    <td><span class="badge b-neutral mono">#${u.id}</span></td>
+                    <td>
+                      <div class="row" style="flex-wrap:nowrap;gap:10px">
+                        <div class="m-avatar" style="width:34px;height:34px;border-radius:10px;font-size:14px">${esc(initial)}</div>
+                        <div>
+                          <b>${esc(u.username)}</b>
+                          ${isMe ? `<span class="badge b-accent" style="margin-left:6px">${esc(tr('you_badge', 'You'))}</span>` : ''}
+                          ${u.is_weak_password ? `<span class="badge b-danger" style="margin-left:4px">${esc(tr('weak_pw_badge', 'WEAK PW'))}</span>` : ''}
+                          ${u.totp_enabled ? `<span class="badge b-success" style="margin-left:4px">${esc(tr('twofa_on_badge', '2FA ON'))}</span>` : `<span class="badge b-neutral" style="margin-left:4px">${esc(tr('twofa_off_badge', '2FA OFF'))}</span>`}
+                        </div>
+                      </div>
+                    </td>
+                    <td><span class="badge ${u.role === 'SUPERADMIN' ? 'b-purple' : 'b-info'}">${esc(u.role)}</span></td>
+                    <td>
+                      ${u.role === 'SUPERADMIN'
+                        ? `<span class="badge b-purple">${esc(tr('all_merchants', 'All Merchants'))}</span>`
+                        : !am.length
+                          ? `<span class="badge b-neutral">${esc(tr('none_assigned', 'None assigned'))}</span>`
+                          : `<div class="row" style="gap:4px">${am.map(c => `<span class="badge b-accent mono">${esc(c)}</span>`).join('')}</div>`}
+                    </td>
+                    <td>
+                      ${u.role === 'SUPERADMIN'
+                        ? `<span class="badge b-purple">${esc(tr('all_api_keys', 'All API Keys'))}</span>`
+                        : !ak.length
+                          ? `<span class="badge b-neutral">${esc(tr('none_assigned', 'None assigned'))}</span>`
+                          : `<div class="row" style="gap:4px">${ak.map(id => {
+                              const found = (state.api_keys || []).find(k => k.id === id);
+                              return `<span class="badge b-info mono">${esc(found ? found.name : String(id).slice(0, 8))}</span>`;
+                            }).join('')}</div>`}
+                    </td>
+                    <td>${statusBadge(u.status)}</td>
+                    <td class="hint tabular">${fmtDate(u.updated_at)}</td>
+                    <td style="text-align:right">
+                      <div class="row" style="justify-content:flex-end;gap:6px">
+                        <button type="button" class="btn btn-sm" data-action="open-assign-admin" data-username="${esc(u.username)}">${ic('merchants', 'ic-sm')}${esc(tr('assign_merchants_btn', 'Assign'))}</button>
+                        <button type="button" class="btn btn-sm" data-action="open-reset-admin" data-username="${esc(u.username)}">${ic('key', 'ic-sm')}${esc(tr('reset_password_btn', 'Reset Password'))}</button>
+                        ${u.totp_enabled ? `<button type="button" class="btn btn-sm" data-action="reset-user-2fa" data-username="${esc(u.username)}" title="${esc(tr('reset_2fa_btn', 'Reset 2FA'))}">${ic('shield', 'ic-sm')}${esc(tr('reset_2fa_btn', 'Reset 2FA'))}</button>` : ''}
+                        <button type="button" class="btn btn-sm btn-danger" data-action="delete-admin" data-username="${esc(u.username)}" ${list.length <= 1 ? 'disabled' : ''}>${ic('trash', 'ic-sm')}</button>
+                      </div>
+                    </td>
+                  </tr>`;
+                }).join('') : `<tr><td colspan="8"><div class="empty-state">${ic('user', 'ic-lg')}<span>${esc(tr('no_admins', 'No admin users found.'))}</span></div></td></tr>`}
+              </tbody>
+            </table>
           </div>
         </div>`;
     }
@@ -2853,6 +3119,7 @@
           { label: tr('cmd_go_docs', 'Go to API Docs & Tester'), kbd: '5', action: () => switchView('api_docs'), icon: 'api' },
           { label: tr('cmd_go_settings', 'Go to Settings'), kbd: '6', action: () => switchView('settings'), icon: 'settings' },
           { label: tr('cmd_go_logs', 'Go to Traffic Logs'), kbd: '7', action: () => switchView('logs'), icon: 'logs' },
+          { label: tr('cmd_go_users', 'Go to Admin Users'), kbd: '8', action: () => switchView('users'), icon: 'user' },
           { label: tr('cmd_add_merchant', 'Add New Merchant'), action: () => { state.cmdOpen = false; openMerchantModal(null); }, icon: 'plus' },
           { label: tr('cmd_toggle_theme', 'Toggle Dark / Light Theme'), action: () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; applyThemeAndColor(); state.cmdOpen = false; render(); }, icon: 'sparkle' },
           { label: 'Language: English (EN)', action: () => { state.cmdOpen = false; loadLang('en'); }, icon: 'globe' },
@@ -2960,6 +3227,205 @@
         return;
       }
 
+      if (state.modal.type === 'create_admin') {
+        const genPw = state.modal.genPw || '';
+        existing.innerHTML = `
+          <div class="modal-backdrop" data-backdrop="modal">
+            <div class="modal-panel sm">
+              <div class="modal-head">
+                <h3 class="modal-title">${esc(tr('create_admin_title', 'Create Admin User'))}</h3>
+                <button type="button" class="btn btn-ghost btn-icon-sm" data-action="close-modal">${ic('x', 'ic-sm')}</button>
+              </div>
+              <form id="create-admin-form">
+                <div class="modal-body">
+                  <div class="field"><label class="label">${esc(tr('username', 'Username'))} *</label><input class="input" name="username" placeholder="e.g. manager1" required minlength="2" autocomplete="off"></div>
+                  <div class="field"><label class="label">${esc(tr('role_col', 'Role'))}</label><select class="select" name="role"><option value="ADMIN">ADMIN</option><option value="SUPERADMIN">SUPERADMIN</option></select></div>
+                  <div class="field">
+                    <label class="label">
+                      <span>${esc(tr('password', 'Password'))} *</span>
+                      <div class="row" style="gap:4px">
+                        <button type="button" class="btn btn-sm" data-action="gen-admin-pw" data-target="create-admin-pw">${ic('bolt', 'ic-sm')}${esc(tr('gen_password_btn', 'Generate'))}</button>
+                        <button type="button" class="btn btn-sm btn-ghost" data-action="copy-input" data-target="create-admin-pw">${ic('copy', 'ic-sm')}</button>
+                      </div>
+                    </label>
+                    <input class="input mono" id="create-admin-pw" name="password" value="${esc(genPw)}" placeholder="Min 4 characters" required minlength="4" autocomplete="new-password">
+                  </div>
+                  <div class="field">
+                    <label class="label">${esc(tr('assigned_merchants_col', 'Assigned Merchants'))}</label>
+                    ${buildMerchantCheckboxes([], 'create-am')}
+                  </div>
+                  <div class="field">
+                    <label class="label">${esc(tr('assigned_api_keys_col', 'Assigned API Keys'))}</label>
+                    ${buildApiKeyCheckboxes([], 'create-ak')}
+                  </div>
+                </div>
+                <div class="modal-foot">
+                  <button type="button" class="btn" data-action="close-modal">${esc(tr('cancel', 'Cancel'))}</button>
+                  <button type="submit" class="btn btn-primary">${ic('check', 'ic-sm')}${esc(tr('add_admin', 'Add Admin'))}</button>
+                </div>
+              </form>
+            </div>
+          </div>`;
+        return;
+      }
+
+      if (state.modal.type === 'assign_admin') {
+        const u = state.modal.user;
+        existing.innerHTML = `
+          <div class="modal-backdrop" data-backdrop="modal">
+            <div class="modal-panel">
+              <div class="modal-head">
+                <h3 class="modal-title">${esc(tr('assign_merchants_title', 'Edit User & Assign Merchants'))} · ${esc(u.username)}</h3>
+                <button type="button" class="btn btn-ghost btn-icon-sm" data-action="close-modal">${ic('x', 'ic-sm')}</button>
+              </div>
+              <form id="assign-admin-form">
+                <div class="modal-body">
+                  <div class="grid grid-2">
+                    <div class="field">
+                      <label class="label">${esc(tr('role_col', 'Role'))}</label>
+                      <select class="select" name="role">
+                        <option value="ADMIN" ${u.role === 'ADMIN' ? 'selected' : ''}>ADMIN</option>
+                        <option value="SUPERADMIN" ${u.role === 'SUPERADMIN' ? 'selected' : ''}>SUPERADMIN</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label class="label">${esc(tr('status', 'Status'))}</label>
+                      <select class="select" name="status">
+                        <option value="ACTIVE" ${u.status === 'ACTIVE' ? 'selected' : ''}>${esc(tr('status_active', 'ACTIVE'))}</option>
+                        <option value="INACTIVE" ${u.status === 'INACTIVE' ? 'selected' : ''}>${esc(tr('status_inactive', 'INACTIVE'))}</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label class="label">${esc(tr('assigned_merchants_col', 'Assigned Merchants'))}</label>
+                    ${buildMerchantCheckboxes(u.assigned_merchants || [], 'edit-am')}
+                  </div>
+                  <div class="field">
+                    <label class="label">${esc(tr('assigned_api_keys_col', 'Assigned API Keys'))}</label>
+                    ${buildApiKeyCheckboxes(u.assigned_api_keys || [], 'edit-ak')}
+                  </div>
+                </div>
+                <div class="modal-foot">
+                  <button type="button" class="btn" data-action="close-modal">${esc(tr('cancel', 'Cancel'))}</button>
+                  <button type="submit" class="btn btn-primary">${ic('check', 'ic-sm')}${esc(tr('save_changes', 'Save Changes'))}</button>
+                </div>
+              </form>
+            </div>
+          </div>`;
+        return;
+      }
+
+      if (state.modal.type === 'reset_admin') {
+        const uname = state.modal.username;
+        existing.innerHTML = `
+          <div class="modal-backdrop" data-backdrop="modal">
+            <div class="modal-panel sm">
+              <div class="modal-head">
+                <h3 class="modal-title">${esc(tr('reset_password_title', 'Reset Admin Password'))} · ${esc(uname)}</h3>
+                <button type="button" class="btn btn-ghost btn-icon-sm" data-action="close-modal">${ic('x', 'ic-sm')}</button>
+              </div>
+              <form id="reset-admin-form">
+                <div class="modal-body">
+                  <div class="field">
+                    <label class="label">
+                      <span>${esc(tr('new_password_label', 'New Password'))} *</span>
+                      <div class="row" style="gap:4px">
+                        <button type="button" class="btn btn-sm" data-action="gen-admin-pw" data-target="reset-admin-pw">${ic('bolt', 'ic-sm')}${esc(tr('gen_password_btn', 'Generate'))}</button>
+                        <button type="button" class="btn btn-sm btn-ghost" data-action="copy-input" data-target="reset-admin-pw">${ic('copy', 'ic-sm')}</button>
+                      </div>
+                    </label>
+                    <input class="input mono" id="reset-admin-pw" name="password" placeholder="Min 4 characters" required minlength="4" autocomplete="new-password">
+                  </div>
+                </div>
+                <div class="modal-foot">
+                  <button type="button" class="btn" data-action="close-modal">${esc(tr('cancel', 'Cancel'))}</button>
+                  <button type="submit" class="btn btn-primary">${ic('check', 'ic-sm')}${esc(tr('reset_password_btn', 'Reset Password'))}</button>
+                </div>
+              </form>
+            </div>
+          </div>`;
+        return;
+      }
+
+      if (state.modal.type === 'security_2fa') {
+        const u = state.currentUser || {};
+        const setup = state.modal.setup || null;
+        existing.innerHTML = `
+          <div class="modal-backdrop" data-backdrop="modal">
+            <div class="modal-panel">
+              <div class="modal-head">
+                <h3 class="modal-title">${ic('shield', 'ic-sm')}${esc(tr('my_security_title', 'My Security & 2FA'))} · ${esc(u.username || '')}</h3>
+                <button type="button" class="btn btn-ghost btn-icon-sm" data-action="close-modal">${ic('x', 'ic-sm')}</button>
+              </div>
+              <div class="modal-body" style="display:flex;flex-direction:column;gap:16px">
+                <div class="card card-pad" style="background:var(--surface-2)">
+                  <div class="row-between mb-12">
+                    <div>
+                      <b style="font-size:14px">${esc(tr('password_security_title', 'Password Security'))}</b>
+                      <div class="hint">${u.is_weak_password ? esc(tr('weak_pw_alert_desc', 'Your current password is weak. Reset it to a strong password (8+ chars with letters, numbers & symbols).')) : esc(tr('strong_pw_ok', 'Your password meets security guidelines.'))}</div>
+                    </div>
+                    <span class="badge ${u.is_weak_password ? 'b-danger' : 'b-success'}">${u.is_weak_password ? esc(tr('weak_pw_badge', 'WEAK PW')) : esc(tr('strong_pw_badge', 'STRONG'))}</span>
+                  </div>
+                  <form id="self-pw-form" class="row" style="gap:8px;flex-wrap:wrap">
+                    <input class="input mono" style="flex:1;min-width:180px" id="self-new-pw" name="password" placeholder="${esc(tr('new_password_label', 'New Password'))} (8+ chars)" required minlength="8" autocomplete="new-password">
+                    <button type="button" class="btn btn-sm" data-action="gen-admin-pw" data-target="self-new-pw">${ic('bolt', 'ic-sm')}${esc(tr('gen_password_btn', 'Generate'))}</button>
+                    <button type="submit" class="btn btn-primary btn-sm">${ic('check', 'ic-sm')}${esc(tr('reset_password_btn', 'Reset Password'))}</button>
+                  </form>
+                </div>
+
+                <div class="card card-pad" style="background:var(--surface-2)">
+                  <div class="row-between mb-12">
+                    <div>
+                      <b style="font-size:14px">${esc(tr('twofa_title', 'Two-Factor Authentication (2FA)'))}</b>
+                      <div class="hint">${esc(tr('twofa_desc', 'Protect your account with Google Authenticator, Authy, or 1Password (TOTP).'))}</div>
+                    </div>
+                    <span class="badge ${u.totp_enabled ? 'b-success' : 'b-neutral'}">${u.totp_enabled ? esc(tr('twofa_on_badge', '2FA ON')) : esc(tr('twofa_off_badge', '2FA OFF'))}</span>
+                  </div>
+
+                  ${u.totp_enabled ? `
+                    <form id="disable-2fa-form" style="display:flex;flex-direction:column;gap:10px">
+                      <div class="grid grid-2">
+                        <div class="field" style="margin:0">
+                          <label class="label">${esc(tr('current_password_label', 'Current Password'))}</label>
+                          <input class="input" type="password" name="password" required autocomplete="current-password">
+                        </div>
+                        <div class="field" style="margin:0">
+                          <label class="label">${esc(tr('totp_code_label', '6-Digit 2FA Code'))}</label>
+                          <input class="input mono" type="text" name="code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" placeholder="000000" required>
+                        </div>
+                      </div>
+                      <div><button type="submit" class="btn btn-danger btn-sm">${esc(tr('disable_2fa_btn', 'Disable 2FA'))}</button></div>
+                    </form>
+                  ` : setup ? `
+                    <div style="display:flex;flex-direction:column;gap:12px">
+                      <div class="row" style="gap:16px;align-items:center;flex-wrap:wrap">
+                        <img src="${esc(setup.qr_base64)}" alt="2FA QR Code" style="width:148px;height:148px;border-radius:12px;background:#fff;padding:6px;border:1px solid var(--border)">
+                        <div style="flex:1;min-width:180px">
+                          <div class="hint mb-8">${esc(tr('scan_2fa_hint', 'Scan this QR code with your authenticator app, or copy the setup key below:'))}</div>
+                          <div class="code-chip" style="word-break:break-all">
+                            <span class="mono">${esc(setup.secret)}</span>
+                            <button type="button" class="copy-btn" data-action="copy" data-val="${esc(setup.secret)}">${ic('copy', 'ic-sm')}</button>
+                          </div>
+                        </div>
+                      </div>
+                      <form id="enable-2fa-form" class="row" style="gap:8px;flex-wrap:wrap">
+                        <input class="input mono" style="flex:1;min-width:160px;letter-spacing:4px;font-size:16px;text-align:center" name="code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" placeholder="000000" required>
+                        <button type="submit" class="btn btn-primary btn-sm">${ic('check', 'ic-sm')}${esc(tr('enable_2fa_btn', 'Verify & Enable 2FA'))}</button>
+                      </form>
+                    </div>
+                  ` : `
+                    <button type="button" class="btn btn-primary btn-sm" data-action="start-2fa-setup">${ic('shield', 'ic-sm')}${esc(tr('setup_2fa_btn', 'Enable 2FA'))}</button>
+                  `}
+                </div>
+              </div>
+              <div class="modal-foot">
+                <button type="button" class="btn" data-action="close-modal">${esc(tr('close', 'Close'))}</button>
+              </div>
+            </div>
+          </div>`;
+        return;
+      }
+
       if (state.modal.type === 'verify') {
         const id = state.modal.id;
         existing.innerHTML = `
@@ -2985,6 +3451,401 @@
       const m = code ? state.merchants.find(x => x.code_merchant === code) : null;
       state.modal = { type: 'merchant', data: m || null };
       renderModalLayer();
+    }
+
+    // API Docs Full Export (Markdown, OpenAPI JSON, Word .doc, PDF)
+    function downloadBlob(content, filename, mime) {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function buildApiDocsBundle() {
+      const origin = window.location.origin;
+      const d = state.docs;
+      const apiKey = (d.includeKey && d.apiKey) ? d.apiKey : 'YOUR_API_KEY';
+      const version = state.update.info?.current_version || 'v2.0.0';
+      const generatedAt = new Date().toISOString();
+      const createSampleReq = {
+        code_merchant: 'aba_merchant_1',
+        amount: '1.50',
+        currency: 'USD',
+        callback_url: 'https://your-site.com/api/payway-webhook',
+      };
+      const createSampleRes = { invoice_id: 12345, payment_status: 'PROCESSING' };
+      const verifySampleRes = {
+        invoice_id: 12345,
+        amount: '1.50',
+        currency: 'USD',
+        status: 'SUCCESS',
+        khqr: '00020101021229...',
+        aba_deeplink: 'abamobilebank://ababank.com?type=payway&qrcode=...',
+        bakong_deeplink: 'bakong://qr?data=...',
+        callback_url: 'https://your-site.com/api/payway-webhook',
+        webhook_status: 'DELIVERED',
+        receipt: 'https://link.payway.com.kh/receipt/12345',
+      };
+      const webhookEvents = ['payment.success', 'payment.expired', 'payment.failed', 'webhook.test_ping'].map(ev => ({
+        event: ev,
+        payload: JSON.parse(buildWebhookPayload(ev)),
+      }));
+      return {
+        title: 'KHQR PAY API Documentation',
+        version,
+        generatedAt,
+        baseUrl: origin,
+        apiKey,
+        endpoints: [
+          {
+            method: 'POST', path: '/api/v1/payment/create', auth: 'X-API-Key',
+            summary: 'Create Payment Invoice',
+            description: 'Creates a new KHQR payment invoice and starts the background automation worker. Accepts optional callback_url to override the merchant default webhook URL.',
+            requestBody: createSampleReq,
+            responseExample: createSampleRes,
+          },
+          {
+            method: 'GET', path: '/api/v1/payment/verify/{invoice_id}', auth: 'X-API-Key',
+            summary: 'Verify Payment Status (JSON)',
+            description: 'Returns payment status (PENDING, SUCCESS, EXPIRED, FAILED), KHQR payload, ABA/Bakong deeplinks, webhook_status, and receipt link.',
+            requestBody: null,
+            responseExample: verifySampleRes,
+          },
+          {
+            method: 'GET', path: '/api/v1/payment/qr-code/verify/{invoice_id}', auth: 'Public (No Key)',
+            summary: 'Public Checkout Card (HTML / iframe)',
+            description: 'Embeddable KHQR checkout HTML card with auto status polling, ABA Mobile deeplink, and Save QR button. Pass ?format=json for JSON output.',
+            requestBody: null,
+            responseExample: 'Content-Type: text/html (or JSON with ?format=json)',
+          },
+          {
+            method: 'GET', path: '/api/v1/payment/qr-code/download/{invoice_id}', auth: 'Public (No Key)',
+            summary: 'Download KHQR PNG Binary',
+            description: 'Returns raw image/png binary attachment of the KHQR code for direct saving on mobile and desktop.',
+            requestBody: null,
+            responseExample: 'Content-Type: image/png',
+          },
+          {
+            method: 'GET', path: '/status', auth: 'Public (No Key)',
+            summary: 'System Health Check',
+            description: 'Returns API health status and version (also supports /health and HEAD requests).',
+            requestBody: null,
+            responseExample: { status: 'healthy', version: '1.0.0' },
+          },
+        ],
+        webhookHeaders: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'DigitalKH-PayWay-Webhook/1.0',
+          'X-PayWay-Event': 'payment.success',
+          'X-PayWay-Invoice-Id': '12345',
+        },
+        webhookEvents,
+      };
+    }
+
+    function exportDocsMarkdown(b) {
+      const lines = [
+        `# ${b.title}`,
+        ``,
+        `- **Version**: \`${b.version}\``,
+        `- **Base URL**: \`${b.baseUrl}\``,
+        `- **Generated**: ${b.generatedAt}`,
+        ``,
+        `---`,
+        ``,
+        `## Authentication`,
+        ``,
+        `Send your API key in the \`X-API-Key\` request header on protected endpoints:`,
+        ``,
+        '```http',
+        `X-API-Key: ${b.apiKey}`,
+        '```',
+        ``,
+        `---`,
+        ``,
+        `## Endpoints`,
+        ``,
+      ];
+      for (const ep of b.endpoints) {
+        lines.push(`### ${ep.method} \`${ep.path}\``);
+        lines.push(`**${ep.summary}** — *Auth: ${ep.auth}*`);
+        lines.push(``);
+        lines.push(ep.description);
+        lines.push(``);
+        if (ep.requestBody) {
+          lines.push(`**Request Body (JSON):**`);
+          lines.push('```json', JSON.stringify(ep.requestBody, null, 2), '```', ``);
+        }
+        lines.push(`**Response:**`);
+        if (typeof ep.responseExample === 'string') {
+          lines.push('```', ep.responseExample, '```', ``);
+        } else {
+          lines.push('```json', JSON.stringify(ep.responseExample, null, 2), '```', ``);
+        }
+      }
+      lines.push(
+        `---`,
+        ``,
+        `## Webhooks`,
+        ``,
+        `1. Configure a default **Webhook URL** per merchant in **Merchants**, or pass \`callback_url\` in \`POST /api/v1/payment/create\`.`,
+        `2. Respond with any HTTP \`200–299\` status within **10 seconds**. Handle duplicates safely using \`invoice_id\`.`,
+        `3. Failed deliveries auto-retry **3 times** (\`2s\`, \`4s\` backoff). Final status (\`DELIVERED\` / \`FAILED\`) is stored on the order.`,
+        ``,
+        `### HTTP Headers Sent`,
+        '```http',
+        ...Object.entries(b.webhookHeaders).map(([k, v]) => `${k}: ${v}`),
+        '```',
+        ``,
+        `### Sample Event Payloads`,
+        ``
+      );
+      for (const ev of b.webhookEvents) {
+        lines.push(`#### \`${ev.event}\``);
+        lines.push('```json', JSON.stringify(ev.payload, null, 2), '```', ``);
+      }
+      lines.push(
+        `---`,
+        ``,
+        `## Code Samples`,
+        ``,
+        `### cURL — Create Payment`,
+        '```bash',
+        buildCodeSample('create', 'curl', b.apiKey, b.baseUrl, '12345', JSON.stringify(b.endpoints[0].requestBody, null, 2)),
+        '```',
+        ``,
+        `### Node.js — Webhook Receiver (Express)`,
+        '```javascript',
+        buildWebhookReceiverSample('node'),
+        '```',
+        ``,
+        `### Python — Webhook Receiver (FastAPI)`,
+        '```python',
+        buildWebhookReceiverSample('python'),
+        '```',
+        ``,
+        `### PHP — Webhook Receiver`,
+        '```php',
+        buildWebhookReceiverSample('php'),
+        '```',
+        ``
+      );
+      downloadBlob(lines.join('\n'), `payway-api-docs-${b.version}.md`, 'text/markdown;charset=utf-8');
+    }
+
+    function exportDocsJSON(b) {
+      const openapi = {
+        openapi: '3.1.0',
+        info: {
+          title: b.title,
+          version: b.version,
+          description: 'Complete API & Webhook specification generated from KHQR PAY Dashboard.',
+        },
+        servers: [{ url: b.baseUrl }],
+        components: {
+          securitySchemes: {
+            ApiKeyAuth: { type: 'apiKey', in: 'header', name: 'X-API-Key' },
+          },
+          schemas: {
+            WebhookPayload: {
+              type: 'object',
+              properties: {
+                event: { type: 'string', enum: ['payment.success', 'payment.expired', 'payment.failed', 'webhook.test_ping'] },
+                invoice_id: { type: 'integer', example: 12345 },
+                tran_id: { type: 'string', example: 'TXN20261223987654' },
+                amount: { type: 'string', example: '1.50' },
+                currency: { type: 'string', enum: ['USD', 'KHR'] },
+                status: { type: 'string', enum: ['SUCCESS', 'EXPIRED', 'FAILED'] },
+                merchant_name: { type: 'string', example: 'MY COFFEE SHOP' },
+                code_merchant: { type: 'string', example: 'aba_merchant_1' },
+                receipt_link: { type: 'string', example: 'https://link.payway.com.kh/receipt/12345' },
+                timestamp: { type: 'string', format: 'date-time' },
+              },
+            },
+          },
+        },
+        paths: {
+          '/api/v1/payment/create': {
+            post: {
+              summary: 'Create Payment Invoice',
+              security: [{ ApiKeyAuth: [] }],
+              requestBody: { required: true, content: { 'application/json': { example: b.endpoints[0].requestBody } } },
+              responses: { '200': { description: 'OK', content: { 'application/json': { example: b.endpoints[0].responseExample } } } },
+            },
+          },
+          '/api/v1/payment/verify/{invoice_id}': {
+            get: {
+              summary: 'Verify Payment Status (JSON)',
+              security: [{ ApiKeyAuth: [] }],
+              parameters: [{ name: 'invoice_id', in: 'path', required: true, schema: { type: 'integer' } }],
+              responses: { '200': { description: 'OK', content: { 'application/json': { example: b.endpoints[1].responseExample } } } },
+            },
+          },
+          '/api/v1/payment/qr-code/verify/{invoice_id}': {
+            get: {
+              summary: 'Public Checkout Card (HTML / iframe)',
+              parameters: [
+                { name: 'invoice_id', in: 'path', required: true, schema: { type: 'integer' } },
+                { name: 'format', in: 'query', required: false, schema: { type: 'string', enum: ['json'] } },
+              ],
+              responses: { '200': { description: 'HTML checkout card or JSON' } },
+            },
+          },
+          '/api/v1/payment/qr-code/download/{invoice_id}': {
+            get: {
+              summary: 'Download KHQR PNG Binary',
+              parameters: [{ name: 'invoice_id', in: 'path', required: true, schema: { type: 'integer' } }],
+              responses: { '200': { description: 'PNG image binary', content: { 'image/png': {} } } },
+            },
+          },
+          '/status': {
+            get: {
+              summary: 'System Health Check',
+              responses: { '200': { description: 'Healthy', content: { 'application/json': { example: { status: 'healthy', version: '1.0.0' } } } } },
+            },
+          },
+        },
+        webhooks: {
+          paymentStatus: {
+            post: {
+              summary: 'Payment status callback delivered to merchant webhook_url / callback_url',
+              parameters: Object.entries(b.webhookHeaders).map(([name, ex]) => ({ name, in: 'header', example: ex })),
+              requestBody: { content: { 'application/json': { schema: { $ref: '#/components/schemas/WebhookPayload' }, examples: Object.fromEntries(b.webhookEvents.map(e => [e.event, { value: e.payload }])) } } },
+              responses: { '200': { description: 'Return HTTP 2xx within 10s (3 retries with 2s/4s backoff on failure)' } },
+            },
+          },
+        },
+        'x-examples': {
+          api_key_placeholder: b.apiKey,
+          webhook_events: b.webhookEvents,
+        },
+      };
+      downloadBlob(JSON.stringify(openapi, null, 2), `payway-api-docs-${b.version}.json`, 'application/json;charset=utf-8');
+    }
+
+    function exportDocsWord(b) {
+      const epHtml = b.endpoints.map(ep => `
+        <div style="margin-bottom:18px;padding:12px;border:1px solid #cbd5e1;border-radius:6px">
+          <h3 style="margin:0 0 6px;color:#0f172a"><span style="background:#e0e7ff;color:#3730a3;padding:2px 6px;border-radius:4px;font-family:monospace">${esc(ep.method)}</span> <code>${esc(ep.path)}</code></h3>
+          <p style="margin:4px 0;font-size:12px;color:#475569"><b>${esc(ep.summary)}</b> &bull; Auth: ${esc(ep.auth)}</p>
+          <p style="margin:6px 0;font-size:13px">${esc(ep.description)}</p>
+          ${ep.requestBody ? `<p style="margin:8px 0 4px"><b>Request Body:</b></p><pre style="background:#f1f5f9;padding:10px;font-size:11px;border:1px solid #e2e8f0">${esc(JSON.stringify(ep.requestBody, null, 2))}</pre>` : ''}
+          <p style="margin:8px 0 4px"><b>Response:</b></p>
+          <pre style="background:#f1f5f9;padding:10px;font-size:11px;border:1px solid #e2e8f0">${esc(typeof ep.responseExample === 'string' ? ep.responseExample : JSON.stringify(ep.responseExample, null, 2))}</pre>
+        </div>`).join('');
+
+      const whHtml = b.webhookEvents.map(ev => `
+        <h4 style="margin:12px 0 4px"><code>${esc(ev.event)}</code></h4>
+        <pre style="background:#f1f5f9;padding:10px;font-size:11px;border:1px solid #e2e8f0">${esc(JSON.stringify(ev.payload, null, 2))}</pre>`).join('');
+
+      const docHtml = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
+      <head><meta charset="utf-8"><title>${esc(b.title)}</title></head>
+      <body style="font-family:Arial,sans-serif;color:#1e293b;line-height:1.5">
+        <h1 style="color:#4f46e5;margin-bottom:4px">${esc(b.title)}</h1>
+        <p style="color:#64748b;margin-top:0">Version: <b>${esc(b.version)}</b> &bull; Base URL: <code>${esc(b.baseUrl)}</code> &bull; Generated: ${esc(b.generatedAt)}</p>
+        <hr>
+        <h2>Authentication</h2>
+        <pre style="background:#f1f5f9;padding:10px;border:1px solid #e2e8f0">X-API-Key: ${esc(b.apiKey)}</pre>
+        <h2>Endpoints</h2>
+        ${epHtml}
+        <h2>Webhooks</h2>
+        <p>Configure <b>Webhook URL</b> per merchant or send <code>callback_url</code> in <code>POST /api/v1/payment/create</code>. Respond HTTP <code>200–299</code> within 10s. Failed deliveries auto-retry 3 times (2s, 4s backoff).</p>
+        <h3>HTTP Headers Sent</h3>
+        <pre style="background:#f1f5f9;padding:10px;border:1px solid #e2e8f0">${esc(Object.entries(b.webhookHeaders).map(([k, v]) => `${k}: ${v}`).join('\n'))}</pre>
+        <h3>Sample Event Payloads</h3>
+        ${whHtml}
+        <h2>Receiver Code Sample (Node.js / Express)</h2>
+        <pre style="background:#f1f5f9;padding:10px;font-size:11px;border:1px solid #e2e8f0">${esc(buildWebhookReceiverSample('node'))}</pre>
+      </body></html>`;
+      downloadBlob('\ufeff' + docHtml, `payway-api-docs-${b.version}.doc`, 'application/msword;charset=utf-8');
+    }
+
+    async function exportDocsPDF(b) {
+      toast('Loading PDF exporter...', 'info');
+      await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+      await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js');
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF();
+      let y = 16;
+
+      doc.setFontSize(18);
+      doc.setTextColor(79, 70, 229);
+      doc.text(b.title, 14, y);
+      y += 8;
+      doc.setFontSize(10);
+      doc.setTextColor(100);
+      doc.text(`Version: ${b.version}   |   Base URL: ${b.baseUrl}`, 14, y);
+      y += 6;
+      doc.text(`Auth Header: X-API-Key: ${b.apiKey}`, 14, y);
+      y += 8;
+
+      doc.autoTable({
+        head: [['Method', 'Endpoint', 'Auth', 'Summary']],
+        body: b.endpoints.map(ep => [ep.method, ep.path, ep.auth, ep.summary]),
+        startY: y,
+        styles: { fontSize: 9 },
+        headStyles: { fillColor: [79, 70, 229] },
+      });
+      y = doc.lastAutoTable.finalY + 10;
+
+      const addBlock = (heading, text) => {
+        const lines = doc.splitTextToSize(text, 182);
+        if (y + 12 + lines.length * 4.2 > 282) { doc.addPage(); y = 16; }
+        doc.setFontSize(11);
+        doc.setTextColor(15, 23, 42);
+        doc.text(heading, 14, y);
+        y += 5;
+        doc.setFontSize(8.2);
+        doc.setFont('courier', 'normal');
+        doc.setTextColor(51, 65, 85);
+        doc.text(lines, 14, y);
+        doc.setFont('helvetica', 'normal');
+        y += lines.length * 3.9 + 7;
+      };
+
+      for (const ep of b.endpoints) {
+        if (ep.requestBody) addBlock(`${ep.method} ${ep.path} — Request`, JSON.stringify(ep.requestBody, null, 2));
+        addBlock(
+          `${ep.method} ${ep.path} — Response`,
+          typeof ep.responseExample === 'string' ? ep.responseExample : JSON.stringify(ep.responseExample, null, 2)
+        );
+      }
+
+      doc.addPage();
+      y = 16;
+      doc.setFontSize(15);
+      doc.setTextColor(79, 70, 229);
+      doc.text('Webhooks Guide & Sample Payloads', 14, y);
+      y += 8;
+      doc.setFontSize(9.5);
+      doc.setTextColor(71, 85, 105);
+      doc.text('Retries: 3x (2s, 4s backoff) | Timeout: 10s | Return HTTP 200-299', 14, y);
+      y += 8;
+      addBlock('HTTP Headers Sent', Object.entries(b.webhookHeaders).map(([k, v]) => `${k}: ${v}`).join('\n'));
+      for (const ev of b.webhookEvents) {
+        addBlock(`Event: ${ev.event}`, JSON.stringify(ev.payload, null, 2));
+      }
+
+      doc.save(`payway-api-docs-${b.version}.pdf`);
+    }
+
+    async function exportApiDocs() {
+      const fmt = state.docs.exportFormat || 'md';
+      const bundle = buildApiDocsBundle();
+      try {
+        if (fmt === 'md') exportDocsMarkdown(bundle);
+        else if (fmt === 'json') exportDocsJSON(bundle);
+        else if (fmt === 'doc') exportDocsWord(bundle);
+        else if (fmt === 'pdf') await exportDocsPDF(bundle);
+        toast(tr('docs_exported', 'Documentation downloaded!'), 'success');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
     }
 
     // Export Helpers (Zero-dep CSV + Lazy-loaded Excel/PDF)
@@ -3028,7 +3889,7 @@
         await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js');
         const { jsPDF } = window.jspdf;
         const doc = new jsPDF();
-        doc.text('PayWay Transactions Report', 14, 15);
+        doc.text('KHQR PAY Transactions Report', 14, 15);
         doc.autoTable({
           head: [['ID', 'Merchant', 'Amount', 'Currency', 'Status', 'Updated']],
           body: rows.map(o => [o.id, o.merchant_name, o.amount, o.currency, o.status, fmtDate(o.updated_at)]),
@@ -3079,6 +3940,7 @@
       { id: 'create_qr', icon: 'qr', key: 'menu_create_qr', label: 'Test QR', subKey: 'sub_qr', sub: 'Live KHQR generator & checkout preview' },
       { id: 'api_docs', icon: 'api', key: 'menu_api_docs', label: 'API Docs', subKey: 'sub_api_docs', sub: 'Endpoints, code samples, webhooks & live tester' },
       { id: 'settings', icon: 'settings', key: 'menu_settings', label: 'Settings', subKey: 'sub_settings', sub: 'Telegram bot, API keys, CORS & IP bans' },
+      { id: 'users', icon: 'user', key: 'menu_users', label: 'Users', subKey: 'sub_users', sub: 'Manage database admin accounts & passwords' },
       { id: 'logs', icon: 'logs', key: 'menu_traffic', label: 'Traffic Logs', subKey: 'sub_logs', sub: 'API analytics, origins & security' },
     ];
 
@@ -3091,7 +3953,10 @@
         return;
       }
 
-      const curNav = NAV.find(n => n.id === state.view) || NAV[0];
+      const restricted = isRestrictedUser();
+      const visibleNav = restricted ? NAV.filter(n => !['settings', 'users', 'logs'].includes(n.id)) : NAV;
+      if (restricted && ['settings', 'users', 'logs'].includes(state.view)) state.view = 'dashboard';
+      const curNav = visibleNav.find(n => n.id === state.view) || visibleNav[0];
       const pendingCount = state.dashboard.pending_orders || 0;
       const viewHtml = state.view === 'dashboard' ? buildDashboardPage()
         : state.view === 'ledger' ? buildLedgerPage()
@@ -3099,20 +3964,21 @@
         : state.view === 'create_qr' ? buildQrPage()
         : state.view === 'api_docs' ? buildApiDocsPage()
         : state.view === 'settings' ? buildSettingsPage()
+        : state.view === 'users' ? buildUsersPage()
         : buildLogsPage();
 
       root.innerHTML = `
         <div class="app-shell">
           <aside class="sidebar">
             <div class="sidebar-brand">
-              <img class="brand-mark brand-mark-sm" src="/assets/icons/icon-192.png" alt="PayWay KHQR" style="padding:0;background:transparent;object-fit:contain">
+              <img class="brand-mark brand-mark-sm" src="/assets/icons/icon-192.png" alt="KHQR PAY" style="padding:0;background:transparent;object-fit:contain">
               <div>
-                <div class="sidebar-brand-name">${esc(tr('title', 'PayWay Admin'))}</div>
+                <div class="sidebar-brand-name">${esc(tr('title', 'KHQR PAY'))}</div>
                 <div class="sidebar-brand-tag"><span class="live-dot pulse"></span>UI v1 &bull; Fast Engine</div>
               </div>
             </div>
             <nav class="nav-list">
-              ${NAV.map(n => `
+              ${visibleNav.map(n => `
                 <button class="nav-btn ${state.view === n.id ? 'active' : ''}" data-action="nav" data-val="${n.id}">
                   ${ic(n.icon)}
                   <span>${esc(tr(n.key, n.label))}</span>
@@ -3121,6 +3987,10 @@
             </nav>
             <div class="sidebar-footer">
               <div class="engine-mini" id="sidebar-engine-mini">${buildSidebarEngine()}</div>
+              <button type="button" class="btn btn-sm btn-block" style="justify-content:space-between;font-size:11.5px" data-action="open-security">
+                <span class="truncate">${ic('shield', 'ic-sm')} ${esc(tr('security_2fa_btn', 'Security & 2FA'))}</span>
+                ${state.currentUser?.is_weak_password ? `<span class="badge b-danger" style="padding:1px 6px">!</span>` : state.currentUser?.totp_enabled ? `<span class="badge b-success" style="padding:1px 6px">2FA</span>` : ''}
+              </button>
               <button type="button" class="btn btn-sm btn-block" style="justify-content:space-between;font-size:11.5px" data-action="goto-updates">
                 <span class="truncate" id="sidebar-ver-text">${state.update.info ? `${esc(state.update.info.current_version)} · ${esc(state.update.info.current_commit)}` : esc(tr('check_update', 'Check for Update'))}</span>
                 ${state.update.info?.has_update ? `<span class="badge b-warning" style="padding:1px 6px">NEW</span>` : ic('refresh', 'ic-sm')}
@@ -3160,12 +4030,27 @@
                 <button class="btn btn-ghost btn-icon" data-action="logout" title="${esc(tr('sign_out', 'Sign Out'))}">${ic('logout', 'ic-sm')}</button>
               </div>
             </header>
-            <main class="content view-anim">${viewHtml}</main>
+            <main class="content view-anim">
+              ${state.currentUser?.is_weak_password ? `
+                <div class="alert-box danger mb-16">
+                  <div class="row-between" style="gap:12px;flex-wrap:wrap">
+                    <div class="row" style="gap:10px;align-items:center">
+                      ${ic('shield', 'ic-sm')}
+                      <div>
+                        <b>${esc(tr('weak_pw_alert_title', 'Security Alert: Weak password detected!'))}</b>
+                        <div class="hint" style="margin-top:2px">${esc(tr('weak_pw_alert_desc', 'Your current password is weak. Reset it to a strong password (8+ chars with letters, numbers & symbols).'))}</div>
+                      </div>
+                    </div>
+                    <button type="button" class="btn btn-danger btn-sm" data-action="open-security">${ic('key', 'ic-sm')}${esc(tr('reset_pw_now_btn', 'Reset Password Now'))}</button>
+                  </div>
+                </div>` : ''}
+              ${viewHtml}
+            </main>
           </div>
         </div>
 
         <nav class="mobile-nav">
-          ${NAV.map(n => { const lbl = tr(n.key, n.label); return `<button class="${state.view === n.id ? 'active' : ''}" data-action="nav" data-val="${n.id}" title="${esc(lbl)}">${ic(n.icon, 'ic-sm')}<span>${esc(lbl)}</span></button>`; }).join('')}
+          ${visibleNav.map(n => { const lbl = tr(n.key, n.label); return `<button class="${state.view === n.id ? 'active' : ''}" data-action="nav" data-val="${n.id}" title="${esc(lbl)}">${ic(n.icon, 'ic-sm')}<span>${esc(lbl)}</span></button>`; }).join('')}
         </nav>`;
 
       renderModalLayer();
@@ -3322,6 +4207,7 @@
       if (a === 'docs-lang') { state.docs.langTab = btn.dataset.val; render(); return; }
       if (a === 'docs-wh-event') { state.docs.webhookEvent = btn.dataset.val; render(); return; }
       if (a === 'docs-wh-lang') { state.docs.webhookLang = btn.dataset.val; render(); return; }
+      if (a === 'docs-export') return exportApiDocs();
       if (a === 'docs-wh-ping') {
         const url = document.getElementById('docs-wh-url')?.value.trim() || state.docs.webhookTestUrl;
         if (!url) return toast('Enter a webhook URL first.', 'warning');
@@ -3436,6 +4322,72 @@
         return;
       }
 
+      // Admin Users
+      if (a === 'user-role-filter') { state.userRoleFilter = btn.dataset.val; render(); return; }
+      if (a === 'refresh-admins') return fetchAdmins();
+      if (a === 'open-create-admin') { state.modal = { type: 'create_admin', genPw: genStrongPassword(16) }; renderModalLayer(); return; }
+      if (a === 'open-assign-admin') {
+        const u = state.admins.find(x => x.username === btn.dataset.username);
+        if (u) { state.modal = { type: 'assign_admin', user: u }; renderModalLayer(); }
+        return;
+      }
+      if (a === 'assign-all') { document.querySelectorAll(`.${btn.dataset.prefix}-cb`).forEach(cb => cb.checked = true); return; }
+      if (a === 'assign-none') { document.querySelectorAll(`.${btn.dataset.prefix}-cb`).forEach(cb => cb.checked = false); return; }
+      if (a === 'open-reset-admin') { state.modal = { type: 'reset_admin', username: btn.dataset.username }; renderModalLayer(); return; }
+      if (a === 'open-security') { state.modal = { type: 'security_2fa', setup: null }; renderModalLayer(); return; }
+      if (a === 'cancel-2fa') { state.login2fa = null; state.loginError = ''; render(); return; }
+      if (a === 'start-2fa-setup') {
+        try {
+          const setup = await api('/api/v1/admin/2fa/setup', { method: 'POST' });
+          state.modal = { type: 'security_2fa', setup };
+          renderModalLayer();
+        } catch (err) { toast(err.message, 'error'); }
+        return;
+      }
+      if (a === 'reset-user-2fa') {
+        const uname = btn.dataset.username;
+        return askConfirm({
+          title: tr('reset_2fa_btn', 'Reset 2FA'),
+          message: `${tr('reset_2fa_confirm', 'Disable 2FA for user')} "${uname}"?`,
+          okText: tr('reset_2fa_btn', 'Reset 2FA'),
+          danger: true,
+          onOk: async () => {
+            try {
+              await api(`/api/v1/admin/admins/${encodeURIComponent(uname)}/2fa`, { method: 'DELETE' });
+              toast(tr('twofa_disabled_msg', '2FA disabled.'), 'success');
+              if (uname === currentUsername() && state.currentUser) state.currentUser.totp_enabled = false;
+              fetchAdmins();
+            } catch (err) { toast(err.message, 'error'); }
+          },
+        });
+      }
+      if (a === 'gen-admin-pw') {
+        const el = document.getElementById(btn.dataset.target);
+        if (el) { el.value = genStrongPassword(20); copyText(el.value, 'Generated & copied password!'); }
+        return;
+      }
+      if (a === 'copy-input') {
+        const el = document.getElementById(btn.dataset.target);
+        if (el && el.value) copyText(el.value);
+        return;
+      }
+      if (a === 'delete-admin') {
+        const uname = btn.dataset.username;
+        return askConfirm({
+          title: tr('delete_admin_title', 'Delete Admin User'),
+          message: `${tr('delete_admin_msg', 'Permanently delete admin account')} "${uname}"?`,
+          okText: tr('delete', 'Delete'),
+          danger: true,
+          onOk: async () => {
+            try {
+              await api(`/api/v1/admin/admins/${encodeURIComponent(uname)}`, { method: 'DELETE' });
+              toast(tr('admin_deleted_msg', 'Admin user deleted!'), 'success');
+              fetchAdmins();
+            } catch (err) { toast(err.message, 'error'); }
+          },
+        });
+      }
+
       // Logs
       if (a === 'apply-logs') {
         state.analyticsFilters = {
@@ -3482,6 +4434,12 @@
         render();
         const el = document.getElementById('merchant-search');
         if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+      } else if (e.target.id === 'user-search') {
+        state.userSearch = e.target.value;
+        const pos = e.target.selectionStart;
+        render();
+        const el = document.getElementById('user-search');
+        if (el) { el.focus(); el.setSelectionRange(pos, pos); }
       } else if (e.target.id === 'cmd-input') {
         state.cmdQuery = e.target.value;
         const pos = e.target.selectionStart;
@@ -3506,6 +4464,8 @@
       else if (e.target.id === 'qr-merchant') { state.qr.code_merchant = e.target.value; }
       else if (e.target.id === 'qr-apikey') { state.qr.api_key = e.target.value; }
       else if (e.target.id === 'docs-apikey') { state.docs.apiKey = e.target.value; render(); }
+      else if (e.target.id === 'docs-export-format') { state.docs.exportFormat = e.target.value; }
+      else if (e.target.id === 'docs-include-key') { state.docs.includeKey = e.target.checked; }
       else if (e.target.id === 'm-tg-insert' && e.target.value) {
         const inp = document.getElementById('m-tg-input');
         if (inp) inp.value = inp.value.trim() ? `${inp.value.trim()}, ${e.target.value}` : e.target.value;
@@ -3516,18 +4476,28 @@
     // Form Submissions
     document.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (e.target.id === 'login-form') {
-        const fd = new FormData(e.target);
-        const username = String(fd.get('username') || '').trim();
-        const password = String(fd.get('password') || '');
-        const encoded = btoa(unescape(encodeURIComponent(`${username}:${password}`)));
+      if (e.target.id === 'login-form' || e.target.id === 'login-2fa-form') {
+        let username, password, otp_code = '';
+        if (e.target.id === 'login-2fa-form') {
+          if (!state.login2fa) return;
+          username = state.login2fa.username;
+          password = state.login2fa.password;
+          otp_code = String(new FormData(e.target).get('otp_code') || '').trim();
+        } else {
+          const fd = new FormData(e.target);
+          username = String(fd.get('username') || '').trim();
+          password = String(fd.get('password') || '');
+        }
         state.loginBusy = true; state.loginError = ''; render();
-        let res, d;
+        let loginRes, loginData;
         try {
-          res = await fetch('/api/v1/admin/bootstrap', {
+          loginRes = await fetch('/api/v1/admin/login', {
+            method: 'POST',
             cache: 'no-store',
-            headers: { Authorization: `Basic ${encoded}` },
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username, password, otp_code }),
           });
+          loginData = await loginRes.json();
         } catch (err) {
           console.error('Login network error:', err);
           state.loginError = `Network error: ${err.message}`;
@@ -3535,23 +4505,43 @@
           render();
           return;
         }
+        if (!loginRes.ok) {
+          state.loginError = (loginData && (loginData.detail || loginData.error)) || 'Invalid username or password';
+          state.loginBusy = false;
+          render();
+          return;
+        }
+        if (loginData.requires_2fa) {
+          state.login2fa = { username, password };
+          state.loginBusy = false;
+          render();
+          return;
+        }
+        const sessionToken = loginData.token;
+        let res, d;
+        try {
+          res = await fetch('/api/v1/admin/bootstrap', {
+            cache: 'no-store',
+            headers: { Authorization: authHeader(sessionToken) },
+          });
+        } catch (err) {
+          state.loginError = `Network error: ${err.message}`;
+          state.loginBusy = false;
+          render();
+          return;
+        }
         if (!res.ok) {
-          let detail = '';
-          try {
-            const errJson = await res.json();
-            detail = errJson.detail || errJson.error || '';
-          } catch (_) {}
-          state.loginError = res.status === 401
-            ? (detail || 'Invalid username or password')
-            : `Server error (HTTP ${res.status})${detail ? ': ' + detail : ''}`;
+          state.loginError = `Server error (HTTP ${res.status})`;
           state.loginBusy = false;
           render();
           return;
         }
         try {
           d = await res.json();
-          localStorage.setItem('adminToken', encoded);
-          state.token = encoded;
+          localStorage.setItem('adminToken', sessionToken);
+          state.token = sessionToken;
+          state.login2fa = null;
+          state.currentUser = d.current_user || loginData.user || null;
           state.dashboard = d.dashboard || state.dashboard;
           state.merchants = d.merchants || [];
           state.api_keys = d.api_keys || [];
@@ -3568,7 +4558,11 @@
           if (activeK) { state.qr.api_key = activeK.key_value; state.docs.apiKey = activeK.key_value; }
           if (state.dashboard.recent_tasks?.length) state.docs.invoiceId = String(state.dashboard.recent_tasks[0].id);
           startLiveTimer();
-          toast('Welcome back!', 'success');
+          if (state.currentUser?.is_weak_password) {
+            toast(tr('weak_pw_alert_title', 'Security Alert: Weak password detected!'), 'error');
+          } else {
+            toast('Welcome back!', 'success');
+          }
         } catch (err) {
           console.error('Post-login error:', err);
           state.loginError = `UI error: ${err.message}`;
@@ -3576,6 +4570,61 @@
           state.loginBusy = false;
           render();
         }
+        return;
+      }
+
+      if (e.target.id === 'self-pw-form') {
+        const pw = String(new FormData(e.target).get('password') || '');
+        const uname = currentUsername();
+        if (!uname || !pw) return;
+        try {
+          const r = await api(`/api/v1/admin/admins/${encodeURIComponent(uname)}/password`, { method: 'PUT', json: { password: pw } });
+          if (r.token) {
+            localStorage.setItem('adminToken', r.token);
+            state.token = r.token;
+          }
+          if (state.currentUser) state.currentUser.is_weak_password = !!r.is_weak_password;
+          copyText(pw, `${tr('admin_reset_msg', 'Password updated!')} (Password copied)`);
+          render();
+          renderModalLayer();
+        } catch (err) { toast(err.message, 'error'); }
+        return;
+      }
+
+      if (e.target.id === 'enable-2fa-form') {
+        const code = String(new FormData(e.target).get('code') || '').trim();
+        try {
+          const r = await api('/api/v1/admin/2fa/enable', { method: 'POST', json: { code } });
+          if (r.token) {
+            localStorage.setItem('adminToken', r.token);
+            state.token = r.token;
+          }
+          if (state.currentUser) state.currentUser.totp_enabled = true;
+          toast(tr('twofa_enabled_msg', '2FA enabled successfully!'), 'success');
+          state.modal = { type: 'security_2fa', setup: null };
+          render();
+          renderModalLayer();
+        } catch (err) { toast(err.message, 'error'); }
+        return;
+      }
+
+      if (e.target.id === 'disable-2fa-form') {
+        const fd = new FormData(e.target);
+        try {
+          const r = await api('/api/v1/admin/2fa/disable', {
+            method: 'POST',
+            json: { password: String(fd.get('password') || ''), code: String(fd.get('code') || '').trim() },
+          });
+          if (r.token) {
+            localStorage.setItem('adminToken', r.token);
+            state.token = r.token;
+          }
+          if (state.currentUser) state.currentUser.totp_enabled = false;
+          toast(tr('twofa_disabled_msg', '2FA disabled.'), 'success');
+          state.modal = { type: 'security_2fa', setup: null };
+          render();
+          renderModalLayer();
+        } catch (err) { toast(err.message, 'error'); }
         return;
       }
 
@@ -3603,6 +4652,63 @@
           toast(isEdit ? 'API Key updated!' : 'API Key generated!', 'success');
           state.modal = null;
           fetchMerchantsAndKeys();
+        } catch (err) { toast(err.message, 'error'); }
+        return;
+      }
+
+      if (e.target.id === 'create-admin-form') {
+        const data = Object.fromEntries(new FormData(e.target).entries());
+        data.assigned_merchants = Array.from(document.querySelectorAll('.create-am-cb:checked')).map(cb => cb.value);
+        data.assigned_api_keys = Array.from(document.querySelectorAll('.create-ak-cb:checked')).map(cb => cb.value);
+        try {
+          await api('/api/v1/admin/admins', { method: 'POST', json: data });
+          copyText(data.password, `${tr('admin_created_msg', 'Admin user created!')} (Password copied)`);
+          state.modal = null;
+          fetchAdmins();
+        } catch (err) { toast(err.message, 'error'); }
+        return;
+      }
+
+      if (e.target.id === 'assign-admin-form') {
+        const u = state.modal?.user;
+        if (!u) return;
+        const fd = new FormData(e.target);
+        const payload = {
+          role: String(fd.get('role') || 'ADMIN'),
+          status: String(fd.get('status') || 'ACTIVE'),
+          assigned_merchants: Array.from(document.querySelectorAll('.edit-am-cb:checked')).map(cb => cb.value),
+          assigned_api_keys: Array.from(document.querySelectorAll('.edit-ak-cb:checked')).map(cb => cb.value),
+        };
+        try {
+          const res = await api(`/api/v1/admin/admins/${encodeURIComponent(u.username)}`, { method: 'PUT', json: payload });
+          if (u.username === currentUsername() && state.currentUser) {
+            state.currentUser.role = res.role;
+            state.currentUser.assigned_merchants = res.assigned_merchants || [];
+            state.currentUser.assigned_api_keys = res.assigned_api_keys || [];
+          }
+          toast(tr('admin_updated_msg', 'Admin user updated!'), 'success');
+          state.modal = null;
+          fetchAdmins();
+        } catch (err) { toast(err.message, 'error'); }
+        return;
+      }
+
+      if (e.target.id === 'reset-admin-form') {
+        const uname = state.modal?.username;
+        const pw = String(new FormData(e.target).get('password') || '');
+        if (!uname || !pw) return;
+        try {
+          const r = await api(`/api/v1/admin/admins/${encodeURIComponent(uname)}/password`, { method: 'PUT', json: { password: pw } });
+          if (uname === currentUsername()) {
+            if (r.token) {
+              localStorage.setItem('adminToken', r.token);
+              state.token = r.token;
+            }
+            if (state.currentUser) state.currentUser.is_weak_password = !!r.is_weak_password;
+          }
+          copyText(pw, `${tr('admin_reset_msg', 'Password updated!')} (Password copied)`);
+          state.modal = null;
+          fetchAdmins();
         } catch (err) { toast(err.message, 'error'); }
         return;
       }
@@ -3704,7 +4810,7 @@
     });
     window.addEventListener('appinstalled', () => {
       state.pwaPrompt = null;
-      toast('PayWay Admin installed!', 'success');
+      toast('KHQR PAY installed!', 'success');
       if (state.token) render();
     });
 

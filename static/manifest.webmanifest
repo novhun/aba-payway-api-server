@@ -1,7 +1,7 @@
 {
-  "name": "PayWay Admin — KHQR Command Center",
-  "short_name": "PayWay Admin",
-  "description": "Fast ABA PayWay KHQR automation engine, real-time dashboard, ledger, merchants, and webhook manager.",
+  "name": "KHQR PAY — Command Center",
+  "short_name": "KHQR PAY",
+  "description": "Fast KHQR PAY automation engine, real-time dashboard, ledger, merchants, and webhook manager.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
