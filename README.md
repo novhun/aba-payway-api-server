@@ -26,21 +26,18 @@ An asynchronous, enterprise-grade API and Web-Automation Engine built with **Fas
 - **High-Resolution QR Generator**: Renders Base64 PNG QR code matrices with high ECC and centered branding logos.
 - **Responsive Payment UI**: Public standalone checkout screen (`/api/v1/payment/qr-code/verify/{invoice_id}`) with live auto-refresh, countdown expiration, and verified success badges.
 
-### 📊 3. Modern Real-Time Admin Dashboard
+### 📊 3. Modern Real-Time Admin Dashboard (UI v1)
 
-- **Live System Resource Usage**: Real-time gauges and progress bars for:
-  - **CPU Load (%)** and Logical Core Count.
-  - **Memory (RAM)**: Used vs. Total (GB) and utilization percentage.
-  - **Disk Storage**: Used vs. Total (GB) and available space.
-  - **Automation Engine Status**: Singleton Chromium health (Online/Standby), Active Task counter, and Engine RAM footprint (MB).
-- **Real-Time Tasks Stream**: Auto-refreshing live table (polls every 2.5s) displaying active workers, task status (`PROCESSING`, `SUCCESS`, `EXPIRED`, `FAILED`), amounts, and instant receipt links.
-- **Financial Analytics & 7-Day Trend**: Visual bar charts tracking daily volumes, success rates, USD revenue, and KHR revenue.
-- **Multi-Merchant Management**: Register, edit, and manage multiple merchants with distinct USD/KHR payment links and custom logos.
-- **Granular API Key Management**: Generate secure `sk_...` tokens with custom descriptions, activation toggles, and deletion.
-- **Complete Transaction Ledger & Export**: Search, filter, and export transaction logs to **Excel (XLSX)**, **PDF**, or **CSV**.
-- **Traffic Analytics & IP Ban Firewall**: Monitor IP addresses, geo-locations, HTTP methods, and ban malicious IPs with a single click.
-- **Built-in API Tester**: Interactive UI simulator to create payments, test endpoints, and preview checkout iframes directly inside the dashboard.
-- **UI Customization**: Multi-theme support (**Light**, **Dark**, **Glassmorphism**), dynamic color palette picker, and full **Bilingual Support (Khmer & English)**.
+- **Ultra-Fast Zero-Dependency SPA**: Pure HTML5, CSS3, and ES6 JavaScript (~36 KB gzipped — no React, Babel, or Ant Design runtime overhead) with bundled local `Kantumruy Pro` font, inline SVG icons, and lazy-loaded Excel/PDF exporters.
+- **Instant Navigation & Single-Request Bootstrap**: Loads Dashboard, Merchants, API Keys, Banned IPs, and Settings in one call (`/api/v1/admin/bootstrap`) with client-side Stale-While-Revalidate (SWR) caching and `⌘K` / `Ctrl+K` quick jump palette.
+- **Live System Resource Usage**: Real-time progress bars for CPU Load, RAM, Disk Storage, and Singleton Chromium status/active task count.
+- **Real-Time Tasks Stream**: Auto-refreshing live table (2.5s poll while Dashboard is visible) displaying task status (`PENDING`, `SUCCESS`, `EXPIRED`, `FAILED`), amounts, copyable `tran_id`, receipt links, and quick preview modal.
+- **Financial Analytics & 7-Day Trend**: Interactive SVG trend chart with hover tooltips and order status donut chart.
+- **Multi-Merchant, Webhooks & Telegram Alerts**: Card grid / table view, USD/KHR payment links, merchant webhook URL with live **Test Ping**, and Telegram bot group auto-connect.
+- **Granular API Key & Security Management**: Masked/copyable `sk_...` tokens, traffic analytics (Tokens, Countries, HTTP Methods), and **Banned IPs** firewall manager (ban/unban).
+- **Complete Transaction Ledger & Export**: Search, filter, server-computed totals, and export to **CSV** (instant), **Excel (XLSX)**, or **PDF**.
+- **Built-in Test QR Studio & API Docs**: Split KHQR simulator with countdown timer, plus interactive endpoint tester and cURL / Python / Node.js / PHP / React / Vue samples.
+- **UI Customization**: **Dark** (default), **Light**, and **Glass** themes, live accent color picker, and full **Bilingual Support (Khmer & English)**.
 
 ### 🗄️ 4. Multi-Database Support
 
@@ -102,10 +99,16 @@ aba-payway-api-single-store/
 │   └── payment.py              # Request and response models
 ├── service/                    # Core business logic
 │   ├── playwright_worker.py    # Singleton browser lifecycle & automation worker
-│   └── qr_generator.py         # EMVCo KHQR parser & Base64 QR generator
-└── static/                     # Web dashboard assets
-    ├── index.html              # React 18 + Ant Design Dashboard SPA
+│   ├── qr_generator.py         # EMVCo KHQR parser & Base64/PNG QR generator
+│   ├── fast_cache.py           # In-memory cache (API keys, banned IPs, geo, dropdowns)
+│   ├── telegram_service.py     # Telegram bot notifications & auto-connect poller
+│   └── webhook_service.py      # Merchant payment webhook callback delivery
+├── host.sh                     # All-in-one VPS auto-deploy & manager script
+├── run.sh                      # Local dev venv & Uvicorn launcher
+└── static/                     # Web dashboard assets (UI v1 only)
+    ├── index.html              # Zero-dependency Admin Command Center SPA
     └── assets/
+        ├── fonts/              # Local KantumruyPro font
         └── lang/               # Bilingual localization (en.json, km.json)
 ```
 
@@ -343,26 +346,48 @@ Embeddable QR checkout page for customers. Does not require an API key.
 
 ---
 
-## 🚀 VPS Hosting (All-In-One Script)
+## 🚀 VPS Auto-Deploy (All-In-One `host.sh`)
 
-To deploy this project to any Linux VPS (Ubuntu / Debian):
+Deploy this project to any Linux VPS (Ubuntu / Debian) with a single command — **automatically installs dependencies, sets up 2GB swap, configures `.env`, generates a strong Admin password, copies it to your clipboard, opens firewall ports, and starts the server**:
 
 ```bash
-# 1. Clone repository to your server
-git clone https://github.com/novhun/aba-payway-api-server.git /opt/aba-payway
-cd /opt/aba-payway
-
-# 2. Run the all-in-one VPS Manager
-sudo bash host.sh
+RAW_URL="https://raw.githubusercontent.com/novhun/aba-payway-api-server/main/host.sh"
+if command -v curl >/dev/null 2>&1; then
+  curl -fsSL "$RAW_URL" -o host.sh
+else
+  wget -qO host.sh "$RAW_URL"
+fi
+chmod +x host.sh
+sudo bash host.sh --auto
 ```
 
+> **Tip**: Run `sudo bash host.sh` (without `--auto`) to open the interactive VPS Manager menu.
+
+### CLI Shortcuts
+
+| Command | Description |
+| --- | --- |
+| `sudo bash host.sh --auto` | Non-interactive **Docker** auto-deploy + auto-generated Admin password (copied to clipboard) |
+| `sudo bash host.sh --auto-native` | Non-interactive **Native VPS** (Python venv + Systemd) auto-deploy + generated Admin password |
+| `sudo bash host.sh --reset-password` | Generate a new strong `ADMIN_PASSWORD`, save to `.env`, copy to clipboard, and restart service |
+| `sudo bash host.sh --update` | `git pull` latest code and auto-rebuild/restart Docker or Systemd |
+| `sudo bash host.sh --db` | Switch database (SQLite / PostgreSQL / MySQL) |
+| `sudo bash host.sh --token <PAT>` | Configure GitHub Personal Access Token for private repos |
+| `bash host.sh --help` | Show all CLI options |
+
 **Features of `host.sh`**:
-- 🧠 Auto-detects & configures 2GB Swap (prevents Playwright Chromium OOM)
-- 🐳 Installs Docker & Docker Compose automatically
-- ⚙️ Interactive `.env` & credentials setup
-- 🛡️ Auto-configures UFW firewall
-- 🌐 Setup custom domain, Nginx reverse proxy & free Let's Encrypt SSL (HTTPS)
-- 📜 View live logs, restart, update & check health from a simple interactive menu
+- Auto-clones repository into `/opt/aba-payway` if run outside the repo
+- Generates a strong random 20-char `ADMIN_PASSWORD` (and random `API_KEY` if still default) and copies it via `pbcopy` / `wl-copy` / `xclip` / `xsel` / SSH **OSC 52**
+- Auto-detects & configures 2GB Swap (prevents Playwright Chromium OOM)
+- Installs Docker & Docker Compose or Python venv + Systemd + Chromium automatically
+- Auto-configures UFW firewall (ports `22`, `80`, `443`, `8000`)
+- Setup custom domain, Nginx reverse proxy & free Let's Encrypt SSL (HTTPS)
+- View live logs, restart, update, regenerate admin password, and check health (`/status`) from a simple menu
+
+**Post-Deploy URLs**:
+- **Admin Dashboard (UI v1)**: `http://<YOUR_VPS_IP>:8000/`
+- **Swagger API Docs**: `http://<YOUR_VPS_IP>:8000/docs`
+- **Health Check**: `http://<YOUR_VPS_IP>:8000/status`
 
 ---
 

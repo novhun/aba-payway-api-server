@@ -23,6 +23,61 @@ NC='\033[0m' # No Color
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEFAULT_REPO_URL="https://github.com/novhun/aba-payway-api-server.git"
 DEFAULT_GIT_USER="novhun"
+AUTO_DEPLOY=0
+GENERATED_ADMIN_USER=""
+GENERATED_ADMIN_PASS=""
+CREDS_COPIED_STATUS=""
+
+# Generate a strong, shell/.env-safe random password (20 chars)
+generate_secure_password() {
+    local len="${1:-20}"
+    if command -v openssl >/dev/null 2>&1; then
+        openssl rand -base64 32 | tr -dc 'A-Za-z0-9@#_-' | head -c "$len"
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 -c "import secrets, string; a=string.ascii_letters+string.digits+'@#_-'; print(''.join(secrets.choice(a) for _ in range($len)))"
+    else
+        LC_ALL=C tr -dc 'A-Za-z0-9@#_-' < /dev/urandom | head -c "$len"
+    fi
+}
+
+# Copy text to clipboard (supports macOS, Linux desktop, and SSH via OSC 52)
+copy_to_clipboard() {
+    local text="$1"
+    CREDS_COPIED_STATUS="not copied (no clipboard tool — copy from screen above)"
+    if [ -z "$text" ]; then
+        return 1
+    fi
+
+    if command -v pbcopy >/dev/null 2>&1; then
+        printf '%s' "$text" | pbcopy && CREDS_COPIED_STATUS="copied to clipboard (pbcopy)" && return 0
+    elif command -v wl-copy >/dev/null 2>&1; then
+        printf '%s' "$text" | wl-copy && CREDS_COPIED_STATUS="copied to clipboard (wl-copy)" && return 0
+    elif command -v xclip >/dev/null 2>&1; then
+        printf '%s' "$text" | xclip -selection clipboard && CREDS_COPIED_STATUS="copied to clipboard (xclip)" && return 0
+    elif command -v xsel >/dev/null 2>&1; then
+        printf '%s' "$text" | xsel --clipboard --input && CREDS_COPIED_STATUS="copied to clipboard (xsel)" && return 0
+    elif [ -t 1 ]; then
+        local b64=""
+        if command -v base64 >/dev/null 2>&1; then
+            b64=$(printf '%s' "$text" | base64 | tr -d '\r\n')
+            if [ -n "$b64" ]; then
+                printf '\033]52;c;%s\a' "$b64"
+                CREDS_COPIED_STATUS="sent to terminal clipboard (OSC 52)"
+                return 0
+            fi
+        fi
+    fi
+    return 1
+}
+
+# Safely read a key from .env
+get_env_var() {
+    local key="$1"
+    local env_file="$APP_DIR/.env"
+    if [ -f "$env_file" ]; then
+        grep "^${key}=" "$env_file" 2>/dev/null | tail -n 1 | cut -d '=' -f2- | tr -d '\r' || true
+    fi
+}
 
 # Silent APT installer helper
 apt_install() {
@@ -321,7 +376,7 @@ install_docker() {
     echo -e "${GREEN}✅ Docker installed successfully.${NC}"
 }
 
-# Safe .env variable writer
+# Safe .env variable writer (handles &, |, / and special characters cleanly)
 set_env_var() {
     local key="$1"
     local val="$2"
@@ -331,11 +386,92 @@ set_env_var() {
         touch "$env_file"
     fi
 
-    if grep -q "^${key}=" "$env_file"; then
-        sed -i "s|^${key}=.*|${key}=${val}|" "$env_file" 2>/dev/null || true
+    if command -v python3 >/dev/null 2>&1; then
+        ENV_FILE_PATH="$env_file" ENV_KEY_NAME="$key" ENV_KEY_VAL="$val" python3 - <<'PYEOF'
+import os
+path = os.environ["ENV_FILE_PATH"]
+key = os.environ["ENV_KEY_NAME"]
+val = os.environ["ENV_KEY_VAL"]
+with open(path, "r", encoding="utf-8") as f:
+    lines = f.read().splitlines()
+out = []
+found = False
+for line in lines:
+    if line.startswith(key + "="):
+        out.append(f"{key}={val}")
+        found = True
+    else:
+        out.append(line)
+if not found:
+    out.append(f"{key}={val}")
+with open(path, "w", encoding="utf-8") as f:
+    f.write("\n".join(out) + "\n")
+PYEOF
     else
-        echo "${key}=${val}" >> "$env_file"
+        local tmp_file
+        tmp_file=$(mktemp)
+        grep -v "^${key}=" "$env_file" > "$tmp_file" 2>/dev/null || true
+        printf '%s=%s\n' "$key" "$val" >> "$tmp_file"
+        mv "$tmp_file" "$env_file"
     fi
+}
+
+# Print & Copy Admin Credentials Box
+print_and_copy_credentials() {
+    local user="${1:-$(get_env_var ADMIN_USERNAME)}"
+    local pass="${2:-$(get_env_var ADMIN_PASSWORD)}"
+    user="${user:-admin}"
+    pass="${pass:-admin}"
+
+    copy_to_clipboard "$pass" || true
+
+    echo -e "\n${CYAN}==============================================================================${NC}"
+    echo -e "${GREEN}${BOLD}                   🔑 ADMIN DASHBOARD CREDENTIALS                             ${NC}"
+    echo -e "${CYAN}------------------------------------------------------------------------------${NC}"
+    echo -e " Username: ${YELLOW}${BOLD}$user${NC}"
+    echo -e " Password: ${YELLOW}${BOLD}$pass${NC}"
+    echo -e " Clipboard:${BLUE} $CREDS_COPIED_STATUS${NC}"
+    echo -e " Saved in: ${PURPLE}$APP_DIR/.env${NC}"
+    echo -e "${CYAN}==============================================================================${NC}"
+}
+
+# Generate & save a fresh random admin password (and restart active service)
+reset_admin_password() {
+    check_root
+    ensure_project_files
+
+    local env_file="$APP_DIR/.env"
+    if [ ! -f "$env_file" ]; then
+        if [ -f "$APP_DIR/.env.example" ]; then
+            cp "$APP_DIR/.env.example" "$env_file"
+        else
+            touch "$env_file"
+        fi
+    fi
+
+    local cur_user
+    cur_user="$(get_env_var ADMIN_USERNAME)"
+    cur_user="${cur_user:-admin}"
+    local new_pass
+    new_pass="$(generate_secure_password 20)"
+
+    set_env_var "ADMIN_USERNAME" "$cur_user"
+    set_env_var "ADMIN_PASSWORD" "$new_pass"
+    GENERATED_ADMIN_USER="$cur_user"
+    GENERATED_ADMIN_PASS="$new_pass"
+
+    echo -e "${GREEN}✅ Generated a new strong Admin password!${NC}"
+
+    cd "$APP_DIR"
+    if command -v docker &>/dev/null && [ "$(docker compose ps -q payway-api 2>/dev/null)" ]; then
+        echo -e "${BLUE}🐳 Restarting Docker container to apply new password...${NC}"
+        docker compose up -d --force-recreate >/dev/null 2>&1 || docker compose restart >/dev/null 2>&1 || true
+    elif systemctl is-active --quiet aba-payway 2>/dev/null; then
+        echo -e "${BLUE}🔄 Restarting Systemd service to apply new password...${NC}"
+        systemctl restart aba-payway || true
+    fi
+
+    print_and_copy_credentials "$cur_user" "$new_pass"
 }
 
 # Configure Environment Variables (.env)
@@ -345,20 +481,6 @@ configure_env() {
     local env_file="$APP_DIR/.env"
     local env_example="$APP_DIR/.env.example"
 
-    # If .env already exists with non-default values, skip prompt
-    if [ -f "$env_file" ]; then
-        local cur_pass=$(grep "^ADMIN_PASSWORD=" "$env_file" 2>/dev/null | cut -d '=' -f2- || true)
-        local cur_user=$(grep "^ADMIN_USERNAME=" "$env_file" 2>/dev/null | cut -d '=' -f2- || true)
-        if [ -n "$cur_pass" ] && [ "$cur_pass" != "admin" ] && [ -n "$cur_user" ]; then
-            echo -e "${GREEN}✅ Environment (.env) already configured (Admin: ${cur_user}). Skipping.${NC}"
-            set_env_var "PORT" "8000"
-            touch "$APP_DIR/aba_automation.db"
-            chmod 666 "$APP_DIR/aba_automation.db"
-            return 0
-        fi
-    fi
-
-    echo -e "\n${BLUE}⚙️  Configuring Environment (.env)...${NC}"
     if [ ! -f "$env_file" ]; then
         if [ -f "$env_example" ]; then
             cp "$env_example" "$env_file"
@@ -367,20 +489,56 @@ configure_env() {
         fi
     fi
 
+    # If .env already exists with a non-default password, keep it
+    local cur_pass
+    local cur_user
+    cur_pass="$(get_env_var ADMIN_PASSWORD)"
+    cur_user="$(get_env_var ADMIN_USERNAME)"
+    if [ -n "$cur_pass" ] && [ "$cur_pass" != "admin" ] && [ -n "$cur_user" ]; then
+        echo -e "${GREEN}✅ Environment (.env) already configured (Admin: ${cur_user}). Keeping existing password.${NC}"
+        set_env_var "PORT" "8000"
+        GENERATED_ADMIN_USER="$cur_user"
+        GENERATED_ADMIN_PASS="$cur_pass"
+        touch "$APP_DIR/aba_automation.db"
+        chmod 666 "$APP_DIR/aba_automation.db"
+        return 0
+    fi
+
+    echo -e "\n${BLUE}⚙️  Configuring Environment (.env)...${NC}"
     set_env_var "PORT" "8000"
 
-    read -p "Enter Admin Username [default: admin]: " input_user
-    ADMIN_USER=${input_user:-admin}
-    set_env_var "ADMIN_USERNAME" "$ADMIN_USER"
+    local default_gen_pass
+    default_gen_pass="$(generate_secure_password 20)"
 
-    read -p "Enter Admin Password [default: Admin@12345]: " input_pass
-    ADMIN_PASS=${input_pass:-Admin@12345}
+    if [ "$AUTO_DEPLOY" = "1" ] || [ ! -t 0 ]; then
+        ADMIN_USER="${ADMIN_USERNAME:-admin}"
+        ADMIN_PASS="${ADMIN_PASSWORD:-$default_gen_pass}"
+        echo -e "${GREEN}🔐 Auto-generated strong Admin password for non-interactive deploy.${NC}"
+    else
+        read -p "Enter Admin Username [default: admin]: " input_user
+        ADMIN_USER=${input_user:-admin}
+
+        read -p "Enter Admin Password [press Enter to auto-generate strong password]: " input_pass
+        ADMIN_PASS=${input_pass:-$default_gen_pass}
+    fi
+
+    set_env_var "ADMIN_USERNAME" "$ADMIN_USER"
     set_env_var "ADMIN_PASSWORD" "$ADMIN_PASS"
+    GENERATED_ADMIN_USER="$ADMIN_USER"
+    GENERATED_ADMIN_PASS="$ADMIN_PASS"
+
+    # Generate API_KEY placeholder if still default
+    local cur_api_key
+    cur_api_key="$(get_env_var API_KEY)"
+    if [ -z "$cur_api_key" ] || [ "$cur_api_key" = "your_super_secret_api_key_here" ]; then
+        set_env_var "API_KEY" "sk_$(generate_secure_password 28 | tr -d '@#')"
+    fi
 
     touch "$APP_DIR/aba_automation.db"
     chmod 666 "$APP_DIR/aba_automation.db"
 
     echo -e "${GREEN}✅ Environment configured successfully.${NC}"
+    copy_to_clipboard "$ADMIN_PASS" || true
 }
 
 # Configure Firewall (Skips if rules already active)
@@ -407,14 +565,25 @@ configure_firewall() {
 # Print Deployment Complete Info
 print_deployment_info() {
     local deploy_type="$1"
-    local ip=$(curl -s ifconfig.me 2>/dev/null || echo 'YOUR_VPS_IP')
+    local ip=$(curl -s --max-time 4 ifconfig.me 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo 'YOUR_VPS_IP')
+    local admin_user="${GENERATED_ADMIN_USER:-$(get_env_var ADMIN_USERNAME)}"
+    local admin_pass="${GENERATED_ADMIN_PASS:-$(get_env_var ADMIN_PASSWORD)}"
+    admin_user="${admin_user:-admin}"
+    admin_pass="${admin_pass:-admin}"
+
+    copy_to_clipboard "$admin_pass" || true
+
     echo -e "\n${CYAN}==============================================================================${NC}"
     echo -e "${GREEN}${BOLD}🎉 Deployment Complete! Mode: ${YELLOW}[$deploy_type]${NC}"
     echo -e "${CYAN}------------------------------------------------------------------------------${NC}"
+    echo -e " 👑 Admin UI (v1): ${YELLOW}http://$ip:8000/${NC}"
     echo -e " 🌐 API Base URL:  ${YELLOW}http://$ip:8000${NC}"
     echo -e " 📚 Swagger Docs:  ${YELLOW}http://$ip:8000/docs${NC}"
-    echo -e " 👑 Admin Panel:   ${YELLOW}http://$ip:8000/admin${NC}"
-    echo -e " 🩺 Health Check:  ${YELLOW}http://$ip:8000/api/system/info${NC}"
+    echo -e " 🩺 Health Check:  ${YELLOW}http://$ip:8000/status${NC}"
+    echo -e "${CYAN}------------------------------------------------------------------------------${NC}"
+    echo -e " 👤 Admin User:    ${GREEN}${BOLD}$admin_user${NC}"
+    echo -e " 🔑 Admin Pass:    ${GREEN}${BOLD}$admin_pass${NC}"
+    echo -e " 📋 Clipboard:     ${BLUE}$CREDS_COPIED_STATUS${NC}"
     echo -e "${CYAN}==============================================================================${NC}"
 }
 
@@ -726,9 +895,10 @@ main_menu() {
         echo -e " ${GREEN}8)${NC} 📜 View Live Logs (Auto-detects Docker or Systemd)"
         echo -e " ${GREEN}9)${NC} 📥 Update Code & Rebuild (Git Pull + Auto-reload)"
         echo -e " ${GREEN}10)${NC} 🩺 Check Health & Status (System, Ports, API)"
+        echo -e " ${GREEN}11)${NC} 🔑 Generate New Admin Password & Copy"
         echo -e " ${RED}0)${NC} 🚪 Exit"
         echo -e "${CYAN}------------------------------------------------------------------------------${NC}"
-        read -p "Select an option [0-10]: " choice
+        read -p "Select an option [0-11]: " choice
 
         case $choice in
             1)
@@ -823,8 +993,12 @@ main_menu() {
                 free -h
                 
                 echo -e "\n${CYAN}--- API Port 8000 Response ---${NC}"
-                curl -s http://127.0.0.1:8000/api/system/info || echo -e "${RED}API not responding on http://127.0.0.1:8000${NC}"
+                curl -s http://127.0.0.1:8000/status || echo -e "${RED}API not responding on http://127.0.0.1:8000${NC}"
                 echo ""
+                read -p "Press Enter to return to menu..."
+                ;;
+            11)
+                reset_admin_password
                 read -p "Press Enter to return to menu..."
                 ;;
             0)
@@ -832,37 +1006,79 @@ main_menu() {
                 exit 0
                 ;;
             *)
-                echo -e "${RED}❌ Invalid option. Please select 0-10.${NC}"
+                echo -e "${RED}❌ Invalid option. Please select 0-11.${NC}"
                 sleep 1
                 ;;
         esac
     done
 }
 
-# CLI Argument handling
-ensure_project_files
+# Print CLI usage help
+print_help() {
+    echo -e "${CYAN}Usage:${NC} sudo bash host.sh [OPTION]"
+    echo ""
+    echo "  --auto, -a          One-command non-interactive auto deploy (Docker + auto-generated admin password)"
+    echo "  --auto-docker       Non-interactive Docker deploy + auto-generated admin password"
+    echo "  --auto-native       Non-interactive Native VPS (Systemd + venv) deploy + auto-generated admin password"
+    echo "  --docker, -d        Deploy using Docker & Docker Compose"
+    echo "  --native, --vps, -n Deploy natively on VPS (Python venv + Systemd)"
+    echo "  --update, -u        Git pull latest changes & rebuild/restart active service"
+    echo "  --reset-password    Generate a new strong ADMIN_PASSWORD, copy it, and restart service"
+    echo "  --db, --database    Database configuration assistant (SQLite / PostgreSQL / MySQL)"
+    echo "  --token, -t [PAT]   Configure GitHub Personal Access Token"
+    echo "  --help, -h          Show this help message"
+}
 
-if [ "$1" = "--docker" ] || [ "$1" = "-d" ]; then
-    deploy_docker_mode
-    exit 0
-elif [ "$1" = "--native" ] || [ "$1" = "--vps" ] || [ "$1" = "-n" ]; then
-    deploy_native_mode
-    exit 0
-elif [ "$1" = "--update" ] || [ "$1" = "-u" ] || [ "$1" = "--pull" ]; then
-    update_source_code
-    exit 0
-elif [ "$1" = "--db" ] || [ "$1" = "--database" ]; then
-    configure_database
-    exit 0
-elif [ "$1" = "--token" ] || [ "$1" = "-t" ]; then
-    check_root
-    login_git_token "$2" "$3"
-    exit 0
-elif [ "$1" = "--login" ]; then
-    check_root
-    login_git_token
-    exit 0
-fi
+# CLI Argument handling
+case "${1:-}" in
+    --help|-h)
+        print_help
+        exit 0
+        ;;
+    --auto|-a|--auto-docker)
+        AUTO_DEPLOY=1
+        deploy_docker_mode
+        exit 0
+        ;;
+    --auto-native)
+        AUTO_DEPLOY=1
+        deploy_native_mode
+        exit 0
+        ;;
+    --reset-password|--gen-password)
+        reset_admin_password
+        exit 0
+        ;;
+    --docker|-d)
+        deploy_docker_mode
+        exit 0
+        ;;
+    --native|--vps|-n)
+        deploy_native_mode
+        exit 0
+        ;;
+    --update|-u|--pull)
+        update_source_code
+        exit 0
+        ;;
+    --db|--database)
+        configure_database
+        exit 0
+        ;;
+    --token|-t)
+        check_root
+        ensure_project_files
+        login_git_token "$2" "$3"
+        exit 0
+        ;;
+    --login)
+        check_root
+        ensure_project_files
+        login_git_token
+        exit 0
+        ;;
+esac
 
 # Run interactive script
+ensure_project_files
 main_menu
