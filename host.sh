@@ -694,16 +694,18 @@ configure_env() {
     target_port="$(get_app_port)"
     set_env_var "PORT" "$target_port"
 
+    local default_gen_user
     local default_gen_pass
+    default_gen_user="adm_$(generate_secure_password 8 | tr 'A-Z@#_-' 'a-z0-90' | head -c 8)"
     default_gen_pass="$(generate_secure_password 20)"
 
     if [ "$AUTO_DEPLOY" = "1" ] || [ ! -t 0 ]; then
-        ADMIN_USER="${ADMIN_USERNAME:-admin}"
+        ADMIN_USER="${ADMIN_USERNAME:-$default_gen_user}"
         ADMIN_PASS="${ADMIN_PASSWORD:-$default_gen_pass}"
-        echo -e "${GREEN}🔐 Auto-generated strong Admin password for non-interactive deploy.${NC}"
+        echo -e "${GREEN}🔐 Auto-generated random Admin username & strong password.${NC}"
     else
-        read -p "Enter Admin Username [default: admin]: " input_user
-        ADMIN_USER=${input_user:-admin}
+        read -p "Enter Admin Username [press Enter to auto-generate '$default_gen_user']: " input_user
+        ADMIN_USER=${input_user:-$default_gen_user}
 
         read -p "Enter Admin Password [press Enter to auto-generate strong password]: " input_pass
         ADMIN_PASS=${input_pass:-$default_gen_pass}
