@@ -502,5 +502,9 @@
   "tg_test_sent": "បានផ្ញើសារសាកល្បងទៅ Telegram!",
   "apikey_deleted_msg": "បានលុបសោ API",
   "welcome_back": "សូមស្វាគមន៍មកវិញ!",
-  "fill_required_fields": "សូមបំពេញព័ត៌មានចាំបាច់ទាំងអស់។"
+  "fill_required_fields": "សូមបំពេញព័ត៌មានចាំបាច់ទាំងអស់។",
+  "system_tz_title": "តំបន់ម៉ោងប្រព័ន្ធ (Timezone)",
+  "system_tz_sub": "តំបន់ម៉ោងលំនាំដើមសម្រាប់ផ្ទាំងគ្រប់គ្រង, បញ្ជី, កំណត់ត្រា និងអាជីវករដែលមិនបានកំណត់។",
+  "timezone_label": "តំបន់ម៉ោង",
+  "use_system_tz": "ប្រើតំបន់ម៉ោងប្រព័ន្ធ"
 }

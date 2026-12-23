@@ -1197,10 +1197,41 @@
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
-    const fmtDate = (d) => {
+    const COMMON_TIMEZONES = [
+      ['Asia/Phnom_Penh', 'Asia/Phnom_Penh (UTC+7)'],
+      ['Asia/Bangkok', 'Asia/Bangkok (UTC+7)'],
+      ['Asia/Ho_Chi_Minh', 'Asia/Ho_Chi_Minh (UTC+7)'],
+      ['Asia/Vientiane', 'Asia/Vientiane (UTC+7)'],
+      ['Asia/Singapore', 'Asia/Singapore (UTC+8)'],
+      ['Asia/Kuala_Lumpur', 'Asia/Kuala_Lumpur (UTC+8)'],
+      ['Asia/Shanghai', 'Asia/Shanghai (UTC+8)'],
+      ['Asia/Hong_Kong', 'Asia/Hong_Kong (UTC+8)'],
+      ['Asia/Tokyo', 'Asia/Tokyo (UTC+9)'],
+      ['Asia/Seoul', 'Asia/Seoul (UTC+9)'],
+      ['Asia/Jakarta', 'Asia/Jakarta (UTC+7)'],
+      ['Asia/Manila', 'Asia/Manila (UTC+8)'],
+      ['UTC', 'UTC (UTC+0)'],
+      ['Europe/London', 'Europe/London'],
+      ['America/New_York', 'America/New_York'],
+    ];
+
+    const getSystemTz = () => state.settings?.system_timezone || 'Asia/Phnom_Penh';
+    const getMerchantTz = (code) => {
+      if (!code) return getSystemTz();
+      const m = (state.merchants || []).find(x => x.code_merchant === code);
+      return (m && m.timezone) ? m.timezone : getSystemTz();
+    };
+
+    const fmtDate = (d, tz = null) => {
       if (!d) return '-';
-      const dt = new Date(d.endsWith('Z') ? d : d + 'Z');
-      return isNaN(dt) ? d : dt.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const dt = new Date(String(d).endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(String(d)) ? d : d + 'Z');
+      if (isNaN(dt)) return d;
+      const zone = tz || getSystemTz();
+      try {
+        return dt.toLocaleString(undefined, { timeZone: zone, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      } catch (_) {
+        return dt.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      }
     };
     const fmtNum = (n, dec = 0) => (Number(n) || 0).toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec });
     const fmtBytes = (b) => {
@@ -1257,6 +1288,7 @@
         cors_origins: '*', telegram_bot_token: '', telegram_chat_id: '',
         telegram_enabled: false, telegram_notify_success: true, telegram_notify_create: false,
         custom_domain: '', server_ip: '', domain_ssl: true,
+        system_timezone: 'Asia/Phnom_Penh',
         db_size_bytes: 0,
       },
       domainInfo: null,
@@ -2075,7 +2107,7 @@
           <td>
             ${r.tran_id ? `<span class="code-chip">${esc(r.tran_id)} <button class="copy-btn" data-action="copy" data-val="${esc(r.tran_id)}" title="${esc(tr('copy_btn', 'Copy'))}">${ic('copy', 'ic-sm')}</button></span>` : '<span class="hint">—</span>'}
           </td>
-          <td class="hint tabular">${fmtDate(r.updated_at)}</td>
+          <td class="hint tabular" title="${esc(getMerchantTz(r.code_merchant))}">${fmtDate(r.updated_at, getMerchantTz(r.code_merchant))}</td>
           <td style="text-align:right">
             <div class="row" style="justify-content:flex-end;gap:4px">
               ${r.receipt_link ? `<a class="btn btn-sm" href="${esc(r.receipt_link)}" target="_blank" rel="noopener">${ic('ext', 'ic-sm')}${esc(tr('view_receipt', 'Receipt'))}</a>` : ''}
@@ -2228,7 +2260,7 @@
                     <td>${statusBadge(o.status)}</td>
                     <td>${statusBadge(o.webhook_status || 'NONE')}</td>
                     <td>${o.tran_id ? `<span class="code-chip">${esc(o.tran_id)} <button class="copy-btn" data-action="copy" data-val="${esc(o.tran_id)}">${ic('copy', 'ic-sm')}</button></span>` : '<span class="hint">—</span>'}</td>
-                    <td class="hint tabular">${fmtDate(o.updated_at)}</td>
+                    <td class="hint tabular" title="${esc(getMerchantTz(o.code_merchant))}">${fmtDate(o.updated_at, getMerchantTz(o.code_merchant))}</td>
                     <td style="text-align:right">
                       <div class="row" style="justify-content:flex-end;gap:4px">
                         ${o.receipt_link ? `<a class="btn btn-sm" href="${esc(o.receipt_link)}" target="_blank" rel="noopener">${ic('ext', 'ic-sm')}</a>` : ''}
@@ -2285,6 +2317,7 @@
                 </div>
                 <div class="row">
                   ${tgIds.length ? tgIds.map(id => `<span class="badge b-success mono">${ic('send', 'ic-sm')}${esc(id)}</span>`).join('') : `<span class="badge b-neutral">${esc(tr('tg_global', 'TG: Global Default'))}</span>`}
+                  <span class="badge b-info mono" title="${esc(tr('timezone_label', 'Timezone'))}">${ic('globe', 'ic-sm')}${esc(m.timezone || getSystemTz())}</span>
                 </div>
                 <div class="row" style="margin-top:auto;padding-top:12px;border-top:1px solid var(--border)">
                   <button class="btn btn-sm" style="flex:1" data-action="edit-merchant" data-code="${esc(m.code_merchant)}">${ic('edit', 'ic-sm')}${esc(tr('edit', 'Edit'))}</button>
@@ -3344,6 +3377,18 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
                     </div>` : ''}`;
                 })()}
               </div>
+              <div class="card card-pad mb-16" style="background:var(--surface-2)">
+                <div class="row-between mb-12" style="flex-wrap:wrap;gap:8px">
+                  <div>
+                    <b style="font-size:14px">${ic('globe', 'ic-sm')} ${esc(tr('system_tz_title', 'System Timezone'))}</b>
+                    <div class="hint">${esc(tr('system_tz_sub', 'Default timezone for Dashboard, Ledger, Logs & merchants without a custom zone.'))}</div>
+                  </div>
+                  <span class="badge b-info mono">${esc(fmtDate(new Date().toISOString(), s.system_timezone || 'Asia/Phnom_Penh'))}</span>
+                </div>
+                <select class="select" id="system-tz-select">
+                  ${COMMON_TIMEZONES.map(([z, label]) => `<option value="${esc(z)}" ${(s.system_timezone || 'Asia/Phnom_Penh') === z ? 'selected' : ''}>${esc(label)}</option>`).join('')}
+                </select>
+              </div>
               <div class="field">
                 <label class="switch">
                   <input type="checkbox" id="cors-all" ${s.cors_origins === '*' ? 'checked' : ''}>
@@ -3550,7 +3595,7 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
       if (!state.modal) { existing.innerHTML = ''; return; }
 
       if (state.modal.type === 'merchant') {
-        const m = state.modal.data || { code_merchant: '', name: '', description: '', merchant_logo_url: '', payment_link_khr: '', payment_link_usd: '', telegram_chat_id: '', webhook_url: '', status: 'ACTIVE' };
+        const m = state.modal.data || { code_merchant: '', name: '', description: '', merchant_logo_url: '', payment_link_khr: '', payment_link_usd: '', telegram_chat_id: '', webhook_url: '', timezone: '', status: 'ACTIVE' };
         const isEdit = Boolean(state.modal.data);
         existing.innerHTML = `
           <div class="modal-backdrop" data-backdrop="modal">
@@ -3584,6 +3629,13 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
                       ${state.detectedChats.length ? `<select class="select select-sm" id="m-tg-insert" style="width:auto"><option value="">+ ${esc(tr('insert_detected_chat', 'Insert Chat'))}</option>${state.detectedChats.map(c => `<option value="${esc(c.chat_id)}">${esc(c.title)} (${esc(c.chat_id)})</option>`).join('')}</select>` : ''}
                     </label>
                     <input class="input mono" id="m-tg-input" name="telegram_chat_id" value="${esc(m.telegram_chat_id || '')}" placeholder="-1001234567890">
+                  </div>
+                  <div class="field">
+                    <label class="label">${esc(tr('timezone_label', 'Timezone'))}</label>
+                    <select class="select" name="timezone">
+                      <option value="" ${!m.timezone ? 'selected' : ''}>${esc(tr('use_system_tz', 'Use System Default'))} (${esc(getSystemTz())})</option>
+                      ${COMMON_TIMEZONES.map(([z, label]) => `<option value="${esc(z)}" ${m.timezone === z ? 'selected' : ''}>${esc(label)}</option>`).join('')}
+                    </select>
                   </div>
                   ${isEdit ? `<div class="field"><label class="label">${esc(tr('status', 'Status'))}</label><select class="select" name="status"><option value="ACTIVE" ${m.status === 'ACTIVE' ? 'selected' : ''}>${esc(tr('status_active', 'ACTIVE'))}</option><option value="INACTIVE" ${m.status === 'INACTIVE' ? 'selected' : ''}>${esc(tr('status_inactive', 'INACTIVE'))}</option></select></div>` : `<input type="hidden" name="status" value="ACTIVE">`}
                 </div>
@@ -4886,9 +4938,11 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
         if (document.getElementById('tg-notify-create')) s.telegram_notify_create = document.getElementById('tg-notify-create').checked;
         if (document.getElementById('cors-all')) s.cors_origins = document.getElementById('cors-all').checked ? '*' : (document.getElementById('cors-list')?.value || '');
         else if (document.getElementById('cors-list')) s.cors_origins = document.getElementById('cors-list').value;
+        if (document.getElementById('system-tz-select')) s.system_timezone = document.getElementById('system-tz-select').value;
         try {
           await api('/api/v1/admin/settings', { method: 'PUT', json: s });
           toast(tr('settings_saved', 'Settings saved!'), 'success');
+          render();
         } catch (err) { toast(err.message, 'error'); }
         return;
       }

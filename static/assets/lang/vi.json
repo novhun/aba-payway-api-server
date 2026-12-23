@@ -502,5 +502,9 @@
   "tg_test_sent": "Đã gửi tin nhắn thử tới Telegram!",
   "apikey_deleted_msg": "Đã xóa API Key",
   "welcome_back": "Chào mừng trở lại!",
-  "fill_required_fields": "Vui lòng điền đầy đủ thông tin bắt buộc."
+  "fill_required_fields": "Vui lòng điền đầy đủ thông tin bắt buộc.",
+  "system_tz_title": "Múi giờ hệ thống (Timezone)",
+  "system_tz_sub": "Múi giờ mặc định cho Bảng điều khiển, Sổ cái, Nhật ký & cửa hàng chưa đặt riêng.",
+  "timezone_label": "Múi giờ",
+  "use_system_tz": "Dùng múi giờ hệ thống"
 }

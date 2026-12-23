@@ -167,6 +167,7 @@ def _merchant_to_dict(m) -> dict:
         "payment_link_usd": m.payment_link_usd,
         "telegram_chat_id": m.telegram_chat_id or "",
         "webhook_url": getattr(m, "webhook_url", "") or "",
+        "timezone": getattr(m, "timezone", "") or "",
         "status": m.status,
         "created_at": m.created_at.isoformat() if m.created_at else None,
     }
@@ -368,6 +369,7 @@ async def _fetch_settings_payload(db) -> dict:
         "custom_domain": settings_map.get("custom_domain", ""),
         "server_ip": settings_map.get("server_ip", ""),
         "domain_ssl": settings_map.get("domain_ssl", "true").lower() == "true",
+        "system_timezone": settings_map.get("system_timezone", "Asia/Phnom_Penh") or "Asia/Phnom_Penh",
         "db_size_bytes": _get_db_size_bytes(),
     }
 
@@ -392,6 +394,7 @@ class MerchantCreateRequest(BaseModel):
     payment_link_usd: str
     telegram_chat_id: Optional[str] = ""
     webhook_url: Optional[str] = ""
+    timezone: Optional[str] = ""
     status: str = "ACTIVE"
 
 
@@ -403,6 +406,7 @@ class MerchantUpdateRequest(BaseModel):
     payment_link_usd: str
     telegram_chat_id: Optional[str] = ""
     webhook_url: Optional[str] = ""
+    timezone: Optional[str] = ""
     status: str
 
 
@@ -421,6 +425,7 @@ class SettingsUpdateRequest(BaseModel):
     custom_domain: Optional[str] = None
     server_ip: Optional[str] = None
     domain_ssl: Optional[bool] = None
+    system_timezone: Optional[str] = None
 
 
 class DomainCheckRequest(BaseModel):
@@ -879,7 +884,18 @@ async def get_admin_bootstrap(user: dict = Depends(get_current_admin_user)):
             k_stmt = k_stmt.where(_in_or_false(ApiKey.id, allowed_keys))
         keys_raw = (await db.execute(k_stmt)).scalars().all()
         banned_raw = (await db.execute(select(BannedIp).order_by(desc(BannedIp.id)))).scalars().all() if full_access else []
-        settings = await _fetch_settings_payload(db) if full_access else {"cors_origins": "*", "db_size_bytes": _get_db_size_bytes()}
+        settings = (
+            await _fetch_settings_payload(db)
+            if full_access
+            else {
+                "cors_origins": "*",
+                "system_timezone": (
+                    (await db.execute(select(Setting.value).where(Setting.key == "system_timezone"))).scalar_one_or_none()
+                    or "Asia/Phnom_Penh"
+                ),
+                "db_size_bytes": _get_db_size_bytes(),
+            }
+        )
 
     return {
         "current_user": user,
@@ -1266,6 +1282,29 @@ async def get_settings(user: dict = Depends(get_current_admin_user)):
         return await _fetch_settings_payload(db)
 
 
+_VALID_COMMON_ZONES = {
+    "UTC", "Asia/Phnom_Penh", "Asia/Bangkok", "Asia/Ho_Chi_Minh", "Asia/Vientiane",
+    "Asia/Singapore", "Asia/Shanghai", "Asia/Hong_Kong", "Asia/Tokyo", "Asia/Seoul",
+    "Asia/Jakarta", "Asia/Manila", "Asia/Kuala_Lumpur", "Europe/London", "America/New_York",
+}
+
+
+def _validate_timezone(raw: Optional[str], allow_empty: bool = True) -> str:
+    tz = (raw or "").strip()
+    if not tz:
+        return "" if allow_empty else "Asia/Phnom_Penh"
+    if tz in _VALID_COMMON_ZONES:
+        return tz
+    try:
+        from zoneinfo import ZoneInfo
+        ZoneInfo(tz)
+        return tz
+    except Exception:
+        if re.fullmatch(r"[A-Za-z_]+/[A-Za-z0-9_+\-/]+", tz):
+            return tz
+        raise HTTPException(status_code=400, detail=f"Invalid timezone: '{tz}'. Example: Asia/Phnom_Penh")
+
+
 @router.put("/api/v1/admin/settings", tags=["Admin — Settings & Integrations"])
 async def update_settings(payload: SettingsUpdateRequest, user: dict = Depends(get_current_admin_user)):
     _require_full_access(user)
@@ -1284,6 +1323,8 @@ async def update_settings(payload: SettingsUpdateRequest, user: dict = Depends(g
             settings_dict["server_ip"] = payload.server_ip.strip()
         if payload.domain_ssl is not None:
             settings_dict["domain_ssl"] = "true" if payload.domain_ssl else "false"
+        if payload.system_timezone is not None:
+            settings_dict["system_timezone"] = _validate_timezone(payload.system_timezone, allow_empty=False)
         existing_rows = (await db.execute(select(Setting).where(Setting.key.in_(settings_dict.keys())))).scalars().all()
         existing_map = {s.key: s for s in existing_rows}
 
@@ -1962,6 +2003,7 @@ async def create_merchant(payload: MerchantCreateRequest, user: dict = Depends(g
             payment_link_usd=payload.payment_link_usd.strip(),
             telegram_chat_id=(payload.telegram_chat_id or "").strip(),
             webhook_url=(payload.webhook_url or "").strip(),
+            timezone=_validate_timezone(payload.timezone, allow_empty=True),
             status=payload.status,
         )
         db.add(new_merchant)
@@ -1989,6 +2031,7 @@ async def update_merchant(code_merchant: str, payload: MerchantUpdateRequest, us
         merchant.payment_link_usd = payload.payment_link_usd.strip()
         merchant.telegram_chat_id = (payload.telegram_chat_id or "").strip()
         merchant.webhook_url = (payload.webhook_url or "").strip()
+        merchant.timezone = _validate_timezone(payload.timezone, allow_empty=True)
         merchant.status = payload.status
         await db.commit()
     invalidate_dropdown("ledger_merchants")

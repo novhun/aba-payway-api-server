@@ -13,6 +13,7 @@ class Merchant(Base):
     payment_link_usd: Mapped[str] = mapped_column(String, nullable=False)
     telegram_chat_id: Mapped[str] = mapped_column(String, nullable=True, default="")
     webhook_url: Mapped[str] = mapped_column(String, nullable=True, default="")
+    timezone: Mapped[str] = mapped_column(String, nullable=True, default="")
     status: Mapped[str] = mapped_column(String, default="ACTIVE", index=True)
     
     created_at: Mapped[DateTime] = mapped_column(DateTime, server_default=func.now(), index=True)

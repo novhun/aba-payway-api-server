@@ -187,6 +187,7 @@ async def lifespan(app: FastAPI):
         "ALTER TABLE merchant ADD COLUMN telegram_chat_id VARCHAR DEFAULT ''",
         "ALTER TABLE order_tracking DROP COLUMN IF EXISTS qr_base64",
         "ALTER TABLE merchant ADD COLUMN webhook_url VARCHAR DEFAULT ''",
+        "ALTER TABLE merchant ADD COLUMN timezone VARCHAR DEFAULT ''",
         "ALTER TABLE order_tracking ADD COLUMN callback_url VARCHAR DEFAULT ''",
         "ALTER TABLE order_tracking ADD COLUMN webhook_status VARCHAR DEFAULT 'PENDING'",
         "ALTER TABLE admin_user ADD COLUMN assigned_merchants VARCHAR DEFAULT ''",

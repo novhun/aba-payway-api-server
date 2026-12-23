@@ -502,5 +502,9 @@
   "tg_test_sent": "Test message delivered to Telegram!",
   "apikey_deleted_msg": "API Key deleted",
   "welcome_back": "Welcome back!",
-  "fill_required_fields": "Please fill all required fields."
+  "fill_required_fields": "Please fill all required fields.",
+  "system_tz_title": "System Timezone",
+  "system_tz_sub": "Default timezone for Dashboard, Ledger, Logs & merchants without a custom zone.",
+  "timezone_label": "Timezone",
+  "use_system_tz": "Use System Default"
 }
