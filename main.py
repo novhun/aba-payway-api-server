@@ -184,16 +184,16 @@ async def lifespan(app: FastAPI):
         await conn.run_sync(Base.metadata.create_all)
 
     migrations = (
-        "ALTER TABLE merchant ADD COLUMN telegram_chat_id VARCHAR DEFAULT ''",
+        "ALTER TABLE merchant ADD COLUMN telegram_chat_id VARCHAR(255) DEFAULT ''",
         "ALTER TABLE order_tracking DROP COLUMN IF EXISTS qr_base64",
-        "ALTER TABLE merchant ADD COLUMN webhook_url VARCHAR DEFAULT ''",
-        "ALTER TABLE merchant ADD COLUMN timezone VARCHAR DEFAULT ''",
-        "ALTER TABLE order_tracking ADD COLUMN callback_url VARCHAR DEFAULT ''",
-        "ALTER TABLE order_tracking ADD COLUMN webhook_status VARCHAR DEFAULT 'PENDING'",
-        "ALTER TABLE admin_user ADD COLUMN assigned_merchants VARCHAR DEFAULT ''",
-        "ALTER TABLE admin_user ADD COLUMN assigned_api_keys VARCHAR DEFAULT ''",
+        "ALTER TABLE merchant ADD COLUMN webhook_url TEXT",
+        "ALTER TABLE merchant ADD COLUMN timezone VARCHAR(64) DEFAULT ''",
+        "ALTER TABLE order_tracking ADD COLUMN callback_url TEXT",
+        "ALTER TABLE order_tracking ADD COLUMN webhook_status VARCHAR(32) DEFAULT 'PENDING'",
+        "ALTER TABLE admin_user ADD COLUMN assigned_merchants TEXT",
+        "ALTER TABLE admin_user ADD COLUMN assigned_api_keys TEXT",
         "ALTER TABLE admin_user ADD COLUMN is_weak_password INTEGER DEFAULT 0",
-        "ALTER TABLE admin_user ADD COLUMN totp_secret VARCHAR DEFAULT ''",
+        "ALTER TABLE admin_user ADD COLUMN totp_secret VARCHAR(128) DEFAULT ''",
         "ALTER TABLE admin_user ADD COLUMN totp_enabled INTEGER DEFAULT 0",
     )
     # Run each migration and index in its own transaction so an already-existing

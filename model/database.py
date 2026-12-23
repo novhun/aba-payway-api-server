@@ -16,12 +16,24 @@ else:
 
 IS_SQLITE = "sqlite" in DATABASE_URL
 IS_POSTGRES = "asyncpg" in DATABASE_URL or DATABASE_URL.startswith("postgresql://") or DATABASE_URL.startswith("postgres://")
+IS_MYSQL = any(DATABASE_URL.startswith(p) for p in ("mysql://", "mysql+", "mariadb://", "mariadb+"))
 
 # Auto-normalize postgres:// or postgresql:// to postgresql+asyncpg://
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = "postgresql+asyncpg://" + DATABASE_URL[len("postgres://"):]
 elif DATABASE_URL.startswith("postgresql://"):
     DATABASE_URL = "postgresql+asyncpg://" + DATABASE_URL[len("postgresql://"):]
+# Auto-normalize mysql:// / mariadb:// / mysql+pymysql:// to mysql+aiomysql://
+elif DATABASE_URL.startswith("mariadb+aiomysql://"):
+    DATABASE_URL = "mysql+aiomysql://" + DATABASE_URL[len("mariadb+aiomysql://"):]
+elif DATABASE_URL.startswith("mariadb://"):
+    DATABASE_URL = "mysql+aiomysql://" + DATABASE_URL[len("mariadb://"):]
+elif DATABASE_URL.startswith("mysql://"):
+    DATABASE_URL = "mysql+aiomysql://" + DATABASE_URL[len("mysql://"):]
+elif DATABASE_URL.startswith("mysql+pymysql://"):
+    DATABASE_URL = "mysql+aiomysql://" + DATABASE_URL[len("mysql+pymysql://"):]
+elif DATABASE_URL.startswith("mysql+asyncmy://"):
+    DATABASE_URL = "mysql+aiomysql://" + DATABASE_URL[len("mysql+asyncmy://"):]
 
 API_KEY = os.getenv("API_KEY", "your_super_secret_api_key_here")
 ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
@@ -71,9 +83,18 @@ elif IS_SQLITE:
         "timeout": 15,
     }
 else:
-    # MySQL / Other databases
+    # MySQL / MariaDB / Other databases
     engine_kwargs["pool_size"] = 10
     engine_kwargs["max_overflow"] = 20
+    engine_kwargs["pool_recycle"] = 1800
+    if IS_MYSQL:
+        parsed = urllib.parse.urlsplit(DATABASE_URL)
+        q_params = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+        clean_q = [(k, v) for k, v in q_params if k.lower() != "charset"]
+        clean_q.append(("charset", "utf8mb4"))
+        DATABASE_URL = urllib.parse.urlunsplit(
+            (parsed.scheme, parsed.netloc, parsed.path, urllib.parse.urlencode(clean_q), parsed.fragment)
+        )
 
 engine = create_async_engine(DATABASE_URL, **engine_kwargs)
 

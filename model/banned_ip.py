@@ -6,6 +6,6 @@ class BannedIp(Base):
     __tablename__ = "banned_ip"
 
     id = Column(Integer, primary_key=True, index=True)
-    ip_address = Column(String, unique=True, index=True, nullable=False)
-    reason = Column(String, nullable=True)
+    ip_address = Column(String(64), unique=True, index=True, nullable=False)
+    reason = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
