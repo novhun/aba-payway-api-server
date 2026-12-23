@@ -562,15 +562,21 @@ configure_firewall() {
     echo -e "${GREEN}✅ Firewall rules updated (Ports 22, 80, 443, 8000 allowed).${NC}"
 }
 
-# Install global 'khqr' CLI command (/usr/local/bin/khqr)
+# Install global 'khqr' CLI command (/usr/local/bin, /opt/homebrew/bin, or ~/.local/bin)
 install_khqr_cli() {
-    local target="/usr/local/bin/khqr"
-    if [ "$EUID" -ne 0 ] && [ ! -w "/usr/local/bin" ]; then
-        echo -e "${YELLOW}⚠️ Need root to install $target. Run: ${CYAN}sudo bash host.sh install${NC}"
+    local target=""
+    if [ "$EUID" -eq 0 ] || [ -w "/usr/local/bin" ]; then
+        target="/usr/local/bin/khqr"
+    elif [ -d "/opt/homebrew/bin" ] && [ -w "/opt/homebrew/bin" ]; then
+        target="/opt/homebrew/bin/khqr"
+    elif [ -d "$HOME/.local/bin" ] && [ -w "$HOME/.local/bin" ]; then
+        target="$HOME/.local/bin/khqr"
+    else
+        echo -e "${YELLOW}⚠️ Need root to install /usr/local/bin/khqr. Run: ${CYAN}sudo bash host.sh install${NC}"
         return 1
     fi
 
-    mkdir -p /usr/local/bin
+    mkdir -p "$(dirname "$target")"
     if [ -f "$APP_DIR/khqr" ]; then
         chmod +x "$APP_DIR/khqr"
     fi
