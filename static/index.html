@@ -3175,14 +3175,40 @@
       e.preventDefault();
       if (e.target.id === 'login-form') {
         const fd = new FormData(e.target);
-        const encoded = btoa(`${fd.get('username')}:${fd.get('password')}`);
+        const username = String(fd.get('username') || '').trim();
+        const password = String(fd.get('password') || '');
+        const encoded = btoa(unescape(encodeURIComponent(`${username}:${password}`)));
         state.loginBusy = true; state.loginError = ''; render();
+        let res, d;
         try {
-          const res = await fetch('/api/v1/admin/bootstrap', { headers: { Authorization: `Basic ${encoded}` } });
-          if (!res.ok) throw new Error('Invalid username or password');
+          res = await fetch('/api/v1/admin/bootstrap', {
+            cache: 'no-store',
+            headers: { Authorization: `Basic ${encoded}` },
+          });
+        } catch (err) {
+          console.error('Login network error:', err);
+          state.loginError = `Network error: ${err.message}`;
+          state.loginBusy = false;
+          render();
+          return;
+        }
+        if (!res.ok) {
+          let detail = '';
+          try {
+            const errJson = await res.json();
+            detail = errJson.detail || errJson.error || '';
+          } catch (_) {}
+          state.loginError = res.status === 401
+            ? (detail || 'Invalid username or password')
+            : `Server error (HTTP ${res.status})${detail ? ': ' + detail : ''}`;
+          state.loginBusy = false;
+          render();
+          return;
+        }
+        try {
+          d = await res.json();
           localStorage.setItem('adminToken', encoded);
           state.token = encoded;
-          const d = await res.json();
           state.dashboard = d.dashboard || state.dashboard;
           state.merchants = d.merchants || [];
           state.api_keys = d.api_keys || [];
@@ -3201,7 +3227,8 @@
           startLiveTimer();
           toast('Welcome back!', 'success');
         } catch (err) {
-          state.loginError = err.message;
+          console.error('Post-login error:', err);
+          state.loginError = `UI error: ${err.message}`;
         } finally {
           state.loginBusy = false;
           render();
