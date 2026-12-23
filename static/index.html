@@ -1370,7 +1370,7 @@
       }
       const res = await fetch(url, { ...opts, headers });
       if (res.status === 401 && !opts.skipAuthLogout) {
-        logout('Session expired, please sign in again.');
+        logout(tr('session_expired', 'Session expired, please sign in again.'));
         throw new Error('Unauthorized');
       }
       let data = null;
@@ -1387,8 +1387,9 @@
     async function loadLang(lang) {
       state.lang = lang;
       localStorage.setItem('ui_lang', lang);
+      document.documentElement.lang = lang;
       try {
-        const res = await fetch(`/assets/lang/${lang}.json`);
+        const res = await fetch(`/assets/lang/${lang}.json?v=${Date.now()}`, { cache: 'no-store' });
         if (res.ok) state.t = await res.json();
       } catch (_) {}
       render();
@@ -1808,9 +1809,9 @@
           </form>`}
           <div class="row-between mt-16" style="padding-top:14px;border-top:1px solid var(--border);gap:10px">
             <div class="pills">
-              <button type="button" class="pill ${state.theme === 'dark' ? 'active' : ''}" data-action="set-theme" data-val="dark">Dark</button>
-              <button type="button" class="pill ${state.theme === 'light' ? 'active' : ''}" data-action="set-theme" data-val="light">Light</button>
-              <button type="button" class="pill ${state.theme === 'glass' ? 'active' : ''}" data-action="set-theme" data-val="glass">Glass</button>
+              <button type="button" class="pill ${state.theme === 'dark' ? 'active' : ''}" data-action="set-theme" data-val="dark">${esc(tr('theme_dark', 'Dark'))}</button>
+              <button type="button" class="pill ${state.theme === 'light' ? 'active' : ''}" data-action="set-theme" data-val="light">${esc(tr('theme_light', 'Light'))}</button>
+              <button type="button" class="pill ${state.theme === 'glass' ? 'active' : ''}" data-action="set-theme" data-val="glass">${esc(tr('theme_glass', 'Glass'))}</button>
             </div>
             <select class="select select-sm lang-select" style="width:118px" aria-label="Language">
               <option value="en" ${state.lang === 'en' ? 'selected' : ''}>🇺🇸 EN</option>
@@ -3113,7 +3114,7 @@
                       <div class="hint" style="margin-top:3px">${esc(dc.message)}</div>
                     </div>
                     <div class="row" style="gap:6px">
-                      ${dc.reachable_https ? `<span class="badge b-success">HTTPS OK (${dc.http_status})</span>` : `<span class="badge b-neutral">HTTPS Pending</span>`}
+                      ${dc.reachable_https ? `<span class="badge b-success">${esc(tr('https_ok', 'HTTPS OK'))} (${dc.http_status})</span>` : `<span class="badge b-neutral">${esc(tr('https_pending', 'HTTPS Pending'))}</span>`}
                     </div>
                   </div>
                 </div>` : ''}
@@ -4161,7 +4162,7 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
     }
 
     async function exportDocsPDF(b) {
-      toast('Loading PDF exporter...', 'info');
+      toast(tr('loading_pdf', 'Loading PDF exporter...'), 'info');
       await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
       await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js');
       const { jsPDF } = window.jspdf;
@@ -4246,7 +4247,7 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
     // Export Helpers (Zero-dep CSV + Lazy-loaded Excel/PDF)
     function exportCSV() {
       const rows = state.ledger.orders || [];
-      if (!rows.length) return toast('No data to export', 'warning');
+      if (!rows.length) return toast(tr('no_data_export', 'No data to export'), 'warning');
       const header = ['ID', 'Merchant Code', 'Merchant', 'Amount', 'Currency', 'Status', 'Webhook', 'Tran ID', 'Updated At'];
       const escCsv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
       const lines = [header.join(','), ...rows.map(o => [o.id, o.code_merchant, o.merchant_name, o.amount, o.currency, o.status, o.webhook_status, o.tran_id, fmtDate(o.updated_at)].map(escCsv).join(','))];
@@ -4255,13 +4256,13 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
       a.href = URL.createObjectURL(blob);
       a.download = `payway_ledger_${Date.now()}.csv`;
       a.click();
-      toast('CSV exported!', 'success');
+      toast(tr('csv_exported', 'CSV exported!'), 'success');
     }
 
     async function exportExcel() {
       const rows = state.ledger.orders || [];
-      if (!rows.length) return toast('No data to export', 'warning');
-      toast('Loading Excel exporter...', 'info');
+      if (!rows.length) return toast(tr('no_data_export', 'No data to export'), 'warning');
+      toast(tr('loading_excel', 'Loading Excel exporter...'), 'info');
       try {
         await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
         const ws = XLSX.utils.json_to_sheet(rows.map(o => ({
@@ -4271,14 +4272,14 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, 'Transactions');
         XLSX.writeFile(wb, `payway_ledger_${Date.now()}.xlsx`);
-        toast('Excel exported!', 'success');
+        toast(tr('excel_exported', 'Excel exported!'), 'success');
       } catch (e) { toast(e.message, 'error'); }
     }
 
     async function exportPDF() {
       const rows = state.ledger.orders || [];
-      if (!rows.length) return toast('No data to export', 'warning');
-      toast('Loading PDF exporter...', 'info');
+      if (!rows.length) return toast(tr('no_data_export', 'No data to export'), 'warning');
+      toast(tr('loading_pdf', 'Loading PDF exporter...'), 'info');
       try {
         await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
         await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js');
@@ -4291,13 +4292,13 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
           startY: 22,
         });
         doc.save(`payway_ledger_${Date.now()}.pdf`);
-        toast('PDF exported!', 'success');
+        toast(tr('pdf_exported', 'PDF exported!'), 'success');
       } catch (e) { toast(e.message, 'error'); }
     }
 
     async function inviteMerchantTelegram(code) {
       const username = state.botProfile?.username;
-      if (!username) return toast('Fetch your Bot profile in Settings first.', 'warning');
+      if (!username) return toast(tr('fetch_bot_first', 'Fetch your Bot profile in Settings first.'), 'warning');
       const m = state.merchants.find(x => x.code_merchant === code);
       window.open(`https://t.me/${username}?startgroup=${encodeURIComponent(code)}`, '_blank');
       toast(`Listening for Telegram group link for ${m?.name || code}...`, 'info');
@@ -4318,8 +4319,8 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
     }
 
     async function pingWebhook(url) {
-      if (!url || !url.trim()) return toast('Enter a webhook URL first.', 'warning');
-      toast('Sending test webhook ping...', 'info');
+      if (!url || !url.trim()) return toast(tr('enter_webhook_first', 'Enter a webhook URL first.'), 'warning');
+      toast(tr('sending_wh_ping', 'Sending test webhook ping...'), 'info');
       try {
         const r = await api('/api/v1/admin/webhook/test', { method: 'POST', json: { webhook_url: url.trim() } });
         if (r.success) toast(`Webhook OK! HTTP ${r.status_code}`, 'success');
@@ -4605,7 +4606,7 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
       if (a === 'docs-export') return exportApiDocs();
       if (a === 'docs-wh-ping') {
         const url = document.getElementById('docs-wh-url')?.value.trim() || state.docs.webhookTestUrl;
-        if (!url) return toast('Enter a webhook URL first.', 'warning');
+        if (!url) return toast(tr('enter_webhook_first', 'Enter a webhook URL first.'), 'warning');
         state.docs.webhookTestUrl = url;
         state.docs.webhookTesting = true;
         state.docs.webhookTestRes = null;
@@ -4632,7 +4633,7 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
           render();
           return;
         }
-        if (!d.apiKey) return toast('Select an API Key first.', 'warning');
+        if (!d.apiKey) return toast(tr('select_apikey_first', 'Select an API Key first.'), 'warning');
         d.testing = true; d.result = null; render();
         const t0 = performance.now();
         try {
@@ -4855,7 +4856,7 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
       if (a === 'tg-select-chat') { state.settings.telegram_chat_id = btn.dataset.id; toast(`Selected chat ${btn.dataset.id}`, 'success'); render(); return; }
       if (a === 'tg-fetch') {
         const tok = document.getElementById('tg-token')?.value.trim() || state.settings.telegram_bot_token;
-        if (!tok) return toast('Enter Bot Token first.', 'warning');
+        if (!tok) return toast(tr('enter_bot_token_first', 'Enter Bot Token first.'), 'warning');
         state.settings.telegram_bot_token = tok;
         try {
           const r = await api('/api/v1/admin/telegram/get-chats', { method: 'POST', json: { bot_token: tok } });
@@ -4869,10 +4870,10 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
       if (a === 'tg-test') {
         const tok = document.getElementById('tg-token')?.value.trim() || state.settings.telegram_bot_token;
         const cid = document.getElementById('tg-chat-id')?.value.trim() || state.settings.telegram_chat_id;
-        if (!tok || !cid) return toast('Enter Bot Token & Chat ID first.', 'warning');
+        if (!tok || !cid) return toast(tr('enter_bot_chat_first', 'Enter Bot Token & Chat ID first.'), 'warning');
         try {
           await api('/api/v1/admin/telegram/test', { method: 'POST', json: { bot_token: tok, chat_id: cid } });
-          toast('Test message delivered to Telegram!', 'success');
+          toast(tr('tg_test_sent', 'Test message delivered to Telegram!'), 'success');
         } catch (err) { toast(err.message, 'error'); }
         return;
       }
@@ -4898,7 +4899,7 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
         const id = btn.dataset.id;
         return askConfirm({
           title: tr('delete_key_title', 'Delete API Key'), message: tr('delete_key_msg', 'Clients using this token will immediately lose access.'), okText: tr('delete', 'Delete'), danger: true,
-          onOk: async () => { try { await api(`/api/v1/admin/apikeys/${id}`, { method: 'DELETE' }); toast('API Key deleted', 'success'); fetchMerchantsAndKeys(); } catch (err) { toast(err.message, 'error'); } },
+          onOk: async () => { try { await api(`/api/v1/admin/apikeys/${id}`, { method: 'DELETE' }); toast(tr('apikey_deleted_msg', 'API Key deleted'), 'success'); fetchMerchantsAndKeys(); } catch (err) { toast(err.message, 'error'); } },
         });
       }
       if (a === 'unban-ip') {
@@ -5163,7 +5164,7 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
           if (state.currentUser?.is_weak_password) {
             toast(tr('weak_pw_alert_title', 'Security Alert: Weak password detected!'), 'error');
           } else {
-            toast('Welcome back!', 'success');
+            toast(tr('welcome_back', 'Welcome back!'), 'success');
           }
         } catch (err) {
           console.error('Post-login error:', err);
@@ -5331,7 +5332,7 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
         const code_merchant = document.getElementById('qr-merchant')?.value;
         const api_key = document.getElementById('qr-apikey')?.value;
         const amount = document.getElementById('qr-amount')?.value;
-        if (!code_merchant || !api_key || !amount) return toast('Please fill all required fields.', 'warning');
+        if (!code_merchant || !api_key || !amount) return toast(tr('fill_required_fields', 'Please fill all required fields.'), 'warning');
         state.qr.code_merchant = code_merchant;
         state.qr.api_key = api_key;
         state.qr.apiKey = api_key;

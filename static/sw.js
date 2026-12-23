@@ -1,4 +1,4 @@
-const CACHE_NAME = 'khqr-pay-v18';
+const CACHE_NAME = 'khqr-pay-v19';
 const STATIC_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -60,7 +60,23 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for static icons, fonts, and translations
+  // Network-first for translation JSON files so new translations appear immediately
+  if (url.pathname.startsWith('/assets/lang/')) {
+    event.respondWith(
+      fetch(req, { cache: 'no-cache' })
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match(req))
+    );
+    return;
+  }
+
+  // Cache-first for static icons and fonts
   if (url.pathname.startsWith('/assets/') || url.pathname === '/favicon.ico' || url.pathname === '/apple-touch-icon.png' || url.pathname === '/manifest.webmanifest') {
     event.respondWith(
       caches.match(req).then((cached) => cached || fetch(req).then((res) => {
