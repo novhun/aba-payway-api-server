@@ -510,5 +510,7 @@
   "connect_bot_btn": "ភ្ជាប់ Bot ចូលក្រុម",
   "test_tg_btn": "តេស្តសារ Telegram",
   "test_tg_short": "តេស្ត TG",
-  "sending_tg_test": "កំពុងផ្ញើសារតេស្តទៅ Telegram..."
+  "sending_tg_test": "កំពុងផ្ញើសារតេស្តទៅ Telegram...",
+  "export_program_label": "ភាសាកម្មវិធី",
+  "all_programs": "គ្រប់ភាសាទាំងអស់"
 }

@@ -510,5 +510,7 @@
   "connect_bot_btn": "Kết nối Bot",
   "test_tg_btn": "Thử Telegram",
   "test_tg_short": "Thử TG",
-  "sending_tg_test": "Đang gửi thử cảnh báo Telegram..."
+  "sending_tg_test": "Đang gửi thử cảnh báo Telegram...",
+  "export_program_label": "Ngôn ngữ lập trình",
+  "all_programs": "Tất cả ngôn ngữ"
 }

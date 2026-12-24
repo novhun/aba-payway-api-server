@@ -1325,7 +1325,7 @@
       taskSearch: '',
       taskPage: 1,
       qr: { invoiceId: null, apiKey: null, countdown: null, status: null, code_merchant: '', currency: 'USD', amount: '1.00', api_key: '' },
-      docs: { endpoint: 'create', langTab: 'live', apiKey: '', invoiceId: '', payload: '{\n  "code_merchant": "aba_merchant_1",\n  "amount": "1.50",\n  "currency": "USD",\n  "callback_url": "https://your-site.com/api/payway-webhook"\n}', result: null, resultMs: null, testing: false, webhookEvent: 'payment.success', webhookLang: 'node', webhookTestUrl: '', webhookTestRes: null, webhookTesting: false, exportFormat: 'md', includeKey: false },
+      docs: { endpoint: 'create', langTab: 'live', apiKey: '', invoiceId: '', payload: '{\n  "code_merchant": "aba_merchant_1",\n  "amount": "1.50",\n  "currency": "USD",\n  "callback_url": "https://your-site.com/api/payway-webhook"\n}', result: null, resultMs: null, testing: false, webhookEvent: 'payment.success', webhookLang: 'node', webhookTestUrl: '', webhookTestRes: null, webhookTesting: false, exportFormat: 'md', exportLang: 'all', includeKey: false },
       tgMode: 'auto',
       botProfile: null,
       detectedChats: [],
@@ -2548,6 +2548,15 @@
                 <span class="switch-track"></span>
                 <span>${esc(tr('include_api_key', 'Include key'))}</span>
               </label>
+              <select class="select select-sm" id="docs-export-lang" style="width:165px" title="${esc(tr('export_program_label', 'Program / Language'))}">
+                <option value="all" ${(d.exportLang || 'all') === 'all' ? 'selected' : ''}>${esc(tr('all_programs', 'All Languages'))}</option>
+                <option value="curl" ${d.exportLang === 'curl' ? 'selected' : ''}>cURL</option>
+                <option value="python" ${d.exportLang === 'python' ? 'selected' : ''}>Python (FastAPI)</option>
+                <option value="node" ${d.exportLang === 'node' ? 'selected' : ''}>Node.js (Express)</option>
+                <option value="php" ${d.exportLang === 'php' ? 'selected' : ''}>PHP</option>
+                <option value="react" ${d.exportLang === 'react' ? 'selected' : ''}>React</option>
+                <option value="vue" ${d.exportLang === 'vue' ? 'selected' : ''}>Vue</option>
+              </select>
               <select class="select select-sm" id="docs-export-format" style="width:170px">
                 <option value="md" ${(d.exportFormat || 'md') === 'md' ? 'selected' : ''}>${esc(tr('fmt_md', 'Markdown (.md)'))}</option>
                 <option value="json" ${d.exportFormat === 'json' ? 'selected' : ''}>${esc(tr('fmt_json', 'OpenAPI JSON (.json)'))}</option>
@@ -4003,11 +4012,46 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
       };
     }
 
+    const DOC_LANG_META = [
+      { id: 'curl', label: 'cURL', fence: 'bash', whLang: 'curl' },
+      { id: 'python', label: 'Python (FastAPI / requests)', fence: 'python', whLang: 'python' },
+      { id: 'node', label: 'Node.js (Express / fetch)', fence: 'javascript', whLang: 'node' },
+      { id: 'php', label: 'PHP (cURL)', fence: 'php', whLang: 'php' },
+      { id: 'react', label: 'React (TypeScript / Fetch)', fence: 'jsx', whLang: null },
+      { id: 'vue', label: 'Vue 3 (Composition API)', fence: 'html', whLang: null },
+    ];
+
+    function buildFullCodeSamples(b, selectedLang) {
+      const targetLang = selectedLang || 'all';
+      const chosen = targetLang === 'all'
+        ? DOC_LANG_META
+        : DOC_LANG_META.filter(m => m.id === targetLang);
+      const epDefs = [
+        { id: 'create', title: 'POST /api/v1/payment/create' },
+        { id: 'verify_json', title: 'GET /api/v1/payment/verify/{invoice_id}' },
+        { id: 'verify_html', title: 'GET /api/v1/payment/qr-code/verify/{invoice_id}' },
+        { id: 'download_qr', title: 'GET /api/v1/payment/qr-code/download/{invoice_id}' },
+      ];
+      const payloadStr = JSON.stringify(b.endpoints[0].requestBody, null, 2);
+      return chosen.map(lang => ({
+        ...lang,
+        samples: epDefs.map(ep => ({
+          endpoint: ep.title,
+          code: buildCodeSample(ep.id, lang.id, b.apiKey, b.baseUrl, '12345', payloadStr),
+        })),
+        webhookReceiver: lang.whLang ? buildWebhookReceiverSample(lang.whLang) : null,
+      }));
+    }
+
     function exportDocsMarkdown(b) {
+      const langSlug = b.exportLang || 'all';
+      const samples = buildFullCodeSamples(b, langSlug);
+      const langLabel = langSlug === 'all' ? 'All Languages' : (samples[0]?.label || langSlug);
       const lines = [
         `# ${b.title}`,
         ``,
         `- **Version**: \`${b.version}\``,
+        `- **Program / Language**: **${langLabel}**`,
         `- **Base URL**: \`${b.baseUrl}\``,
         `- **Generated**: ${b.generatedAt}`,
         ``,
@@ -4064,33 +4108,19 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
         lines.push(`#### \`${ev.event}\``);
         lines.push('```json', JSON.stringify(ev.payload, null, 2), '```', ``);
       }
-      lines.push(
-        `---`,
-        ``,
-        `## Code Samples`,
-        ``,
-        `### cURL — Create Payment`,
-        '```bash',
-        buildCodeSample('create', 'curl', b.apiKey, b.baseUrl, '12345', JSON.stringify(b.endpoints[0].requestBody, null, 2)),
-        '```',
-        ``,
-        `### Node.js — Webhook Receiver (Express)`,
-        '```javascript',
-        buildWebhookReceiverSample('node'),
-        '```',
-        ``,
-        `### Python — Webhook Receiver (FastAPI)`,
-        '```python',
-        buildWebhookReceiverSample('python'),
-        '```',
-        ``,
-        `### PHP — Webhook Receiver`,
-        '```php',
-        buildWebhookReceiverSample('php'),
-        '```',
-        ``
-      );
-      downloadBlob(lines.join('\n'), `payway-api-docs-${b.version}.md`, 'text/markdown;charset=utf-8');
+      lines.push(`---`, ``, `## Full Code Samples (${langLabel})`, ``);
+      for (const block of samples) {
+        lines.push(`### ${block.label}`, ``);
+        for (const s of block.samples) {
+          lines.push(`#### \`${s.endpoint}\``);
+          lines.push(`\`\`\`${block.fence}`, s.code, '```', ``);
+        }
+        if (block.webhookReceiver) {
+          lines.push(`#### Webhook Receiver (${block.label})`);
+          lines.push(`\`\`\`${block.fence}`, block.webhookReceiver, '```', ``);
+        }
+      }
+      downloadBlob(lines.join('\n'), `khqr-pay-api-docs-${langSlug}-${b.version}.md`, 'text/markdown;charset=utf-8');
     }
 
     function exportDocsJSON(b) {
@@ -4177,13 +4207,23 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
         },
         'x-examples': {
           api_key_placeholder: b.apiKey,
+          selected_program: b.exportLang || 'all',
           webhook_events: b.webhookEvents,
         },
+        'x-codeSamples': buildFullCodeSamples(b, b.exportLang || 'all').map(block => ({
+          lang: block.id,
+          label: block.label,
+          endpoints: block.samples,
+          webhook_receiver: block.webhookReceiver,
+        })),
       };
-      downloadBlob(JSON.stringify(openapi, null, 2), `payway-api-docs-${b.version}.json`, 'application/json;charset=utf-8');
+      downloadBlob(JSON.stringify(openapi, null, 2), `khqr-pay-api-docs-${b.exportLang || 'all'}-${b.version}.json`, 'application/json;charset=utf-8');
     }
 
     function exportDocsWord(b) {
+      const langSlug = b.exportLang || 'all';
+      const samples = buildFullCodeSamples(b, langSlug);
+      const langLabel = langSlug === 'all' ? 'All Languages' : (samples[0]?.label || langSlug);
       const epHtml = b.endpoints.map(ep => `
         <div style="margin-bottom:18px;padding:12px;border:1px solid #cbd5e1;border-radius:6px">
           <h3 style="margin:0 0 6px;color:#0f172a"><span style="background:#e0e7ff;color:#3730a3;padding:2px 6px;border-radius:4px;font-family:monospace">${esc(ep.method)}</span> <code>${esc(ep.path)}</code></h3>
@@ -4198,11 +4238,21 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
         <h4 style="margin:12px 0 4px"><code>${esc(ev.event)}</code></h4>
         <pre style="background:#f1f5f9;padding:10px;font-size:11px;border:1px solid #e2e8f0">${esc(JSON.stringify(ev.payload, null, 2))}</pre>`).join('');
 
+      const codeHtml = samples.map(block => `
+        <h3 style="margin:16px 0 6px;color:#3730a3">${esc(block.label)}</h3>
+        ${block.samples.map(s => `
+          <h4 style="margin:10px 0 4px"><code>${esc(s.endpoint)}</code></h4>
+          <pre style="background:#f1f5f9;padding:10px;font-size:11px;border:1px solid #e2e8f0">${esc(s.code)}</pre>`).join('')}
+        ${block.webhookReceiver ? `
+          <h4 style="margin:10px 0 4px">Webhook Receiver (${esc(block.label)})</h4>
+          <pre style="background:#f1f5f9;padding:10px;font-size:11px;border:1px solid #e2e8f0">${esc(block.webhookReceiver)}</pre>` : ''}
+      `).join('');
+
       const docHtml = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
-      <head><meta charset="utf-8"><title>${esc(b.title)}</title></head>
+      <head><meta charset="utf-8"><title>${esc(b.title)} (${esc(langLabel)})</title></head>
       <body style="font-family:Arial,sans-serif;color:#1e293b;line-height:1.5">
         <h1 style="color:#4f46e5;margin-bottom:4px">${esc(b.title)}</h1>
-        <p style="color:#64748b;margin-top:0">Version: <b>${esc(b.version)}</b> &bull; Base URL: <code>${esc(b.baseUrl)}</code> &bull; Generated: ${esc(b.generatedAt)}</p>
+        <p style="color:#64748b;margin-top:0">Version: <b>${esc(b.version)}</b> &bull; Program: <b>${esc(langLabel)}</b> &bull; Base URL: <code>${esc(b.baseUrl)}</code> &bull; Generated: ${esc(b.generatedAt)}</p>
         <hr>
         <h2>Authentication</h2>
         <pre style="background:#f1f5f9;padding:10px;border:1px solid #e2e8f0">X-API-Key: ${esc(b.apiKey)}</pre>
@@ -4214,10 +4264,10 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
         <pre style="background:#f1f5f9;padding:10px;border:1px solid #e2e8f0">${esc(Object.entries(b.webhookHeaders).map(([k, v]) => `${k}: ${v}`).join('\n'))}</pre>
         <h3>Sample Event Payloads</h3>
         ${whHtml}
-        <h2>Receiver Code Sample (Node.js / Express)</h2>
-        <pre style="background:#f1f5f9;padding:10px;font-size:11px;border:1px solid #e2e8f0">${esc(buildWebhookReceiverSample('node'))}</pre>
+        <h2>Full Code Samples (${esc(langLabel)})</h2>
+        ${codeHtml}
       </body></html>`;
-      downloadBlob('\ufeff' + docHtml, `payway-api-docs-${b.version}.doc`, 'application/msword;charset=utf-8');
+      downloadBlob('\ufeff' + docHtml, `khqr-pay-api-docs-${langSlug}-${b.version}.doc`, 'application/msword;charset=utf-8');
     }
 
     async function exportDocsPDF(b) {
@@ -4286,12 +4336,36 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
         addBlock(`Event: ${ev.event}`, JSON.stringify(ev.payload, null, 2));
       }
 
-      doc.save(`payway-api-docs-${b.version}.pdf`);
+      const langSlug = b.exportLang || 'all';
+      const samples = buildFullCodeSamples(b, langSlug);
+      const langLabel = langSlug === 'all' ? 'All Languages' : (samples[0]?.label || langSlug);
+      doc.addPage();
+      y = 16;
+      doc.setFontSize(15);
+      doc.setTextColor(79, 70, 229);
+      doc.text(`Full Code Samples — ${langLabel}`, 14, y);
+      y += 9;
+      for (const block of samples) {
+        if (y > 260) { doc.addPage(); y = 16; }
+        doc.setFontSize(12);
+        doc.setTextColor(55, 48, 163);
+        doc.text(block.label, 14, y);
+        y += 7;
+        for (const s of block.samples) {
+          addBlock(s.endpoint, s.code);
+        }
+        if (block.webhookReceiver) {
+          addBlock(`Webhook Receiver (${block.label})`, block.webhookReceiver);
+        }
+      }
+
+      doc.save(`khqr-pay-api-docs-${langSlug}-${b.version}.pdf`);
     }
 
     async function exportApiDocs() {
       const fmt = state.docs.exportFormat || 'md';
       const bundle = buildApiDocsBundle();
+      bundle.exportLang = state.docs.exportLang || 'all';
       try {
         if (fmt === 'md') exportDocsMarkdown(bundle);
         else if (fmt === 'json') exportDocsJSON(bundle);
@@ -5181,6 +5255,7 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
       else if (e.target.id === 'qr-apikey') { state.qr.api_key = e.target.value; }
       else if (e.target.id === 'docs-apikey') { state.docs.apiKey = e.target.value; render(); }
       else if (e.target.id === 'docs-export-format') { state.docs.exportFormat = e.target.value; }
+      else if (e.target.id === 'docs-export-lang') { state.docs.exportLang = e.target.value; }
       else if (e.target.id === 'docs-include-key') { state.docs.includeKey = e.target.checked; }
       else if (e.target.id === 'm-tg-insert' && e.target.value) {
         const inp = document.getElementById('m-tg-input');

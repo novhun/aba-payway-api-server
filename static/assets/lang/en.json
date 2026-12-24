@@ -510,5 +510,7 @@
   "connect_bot_btn": "Connect Bot",
   "test_tg_btn": "Test Telegram",
   "test_tg_short": "Test TG",
-  "sending_tg_test": "Sending test Telegram alert..."
+  "sending_tg_test": "Sending test Telegram alert...",
+  "export_program_label": "Program / Language",
+  "all_programs": "All Languages"
 }

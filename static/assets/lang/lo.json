@@ -510,5 +510,7 @@
   "connect_bot_btn": "ເຊື່ອມຕໍ່ Bot",
   "test_tg_btn": "ທົດສອບ Telegram",
   "test_tg_short": "ທົດສອບ TG",
-  "sending_tg_test": "ກຳລັງສົ່ງແຈ້ງເຕືອນທົດສອບໄປ Telegram..."
+  "sending_tg_test": "ກຳລັງສົ່ງແຈ້ງເຕືອນທົດສອບໄປ Telegram...",
+  "export_program_label": "ພາສາໂປຣແກຣມ",
+  "all_programs": "ທຸກພາສາ"
 }
