@@ -507,5 +507,8 @@
   "system_tz_sub": "Default timezone for Dashboard, Ledger, Logs & merchants without a custom zone.",
   "timezone_label": "Timezone",
   "use_system_tz": "Use System Default",
-  "connect_bot_btn": "Connect Bot"
+  "connect_bot_btn": "Connect Bot",
+  "test_tg_btn": "Test Telegram",
+  "test_tg_short": "Test TG",
+  "sending_tg_test": "Sending test Telegram alert..."
 }

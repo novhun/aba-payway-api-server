@@ -507,5 +507,8 @@
   "system_tz_sub": "仪表板、账本、日志及未单独设置时区商户的默认时区。",
   "timezone_label": "时区",
   "use_system_tz": "使用系统默认时区",
-  "connect_bot_btn": "一键拉 Bot 入群"
+  "connect_bot_btn": "一键拉 Bot 入群",
+  "test_tg_btn": "测试 Telegram",
+  "test_tg_short": "测试 TG",
+  "sending_tg_test": "正在发送测试 Telegram 通知..."
 }

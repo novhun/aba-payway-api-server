@@ -2321,6 +2321,7 @@
                 </div>
                 <div class="row" style="margin-top:auto;padding-top:12px;border-top:1px solid var(--border);flex-wrap:wrap">
                   <button class="btn btn-sm" style="flex:1" data-action="edit-merchant" data-code="${esc(m.code_merchant)}">${ic('edit', 'ic-sm')}${esc(tr('edit', 'Edit'))}</button>
+                  <button type="button" class="btn btn-sm" data-action="test-merchant-tg" data-code="${esc(m.code_merchant)}" title="${esc(tr('test_tg_btn', 'Test Telegram'))}">${ic('send', 'ic-sm')}${esc(tr('test_tg_short', 'Test TG'))}</button>
                   ${m.webhook_url ? `<button class="btn btn-sm" data-action="test-merchant-webhook" data-url="${esc(m.webhook_url)}" title="${esc(tr('test_ping_btn', 'Test Ping'))}">${ic('webhook', 'ic-sm')}${esc(tr('ping_btn', 'Ping'))}</button>` : ''}
                   ${!isRestrictedUser() ? `<button type="button" class="btn btn-sm btn-success" data-action="invite-tg" data-code="${esc(m.code_merchant)}" title="${esc(tr('invite_bot_to_merchant_group', '1-Click Invite Bot to Group'))}">${ic('send', 'ic-sm')}${esc(tr('connect_bot_btn', 'Connect Bot'))}</button>` : ''}
                 </div>
@@ -2338,6 +2339,7 @@
                   <td>${statusBadge(m.status)}</td>
                   <td style="text-align:right">
                     <div class="row" style="justify-content:flex-end;gap:4px">
+                      <button type="button" class="btn btn-sm" data-action="test-merchant-tg" data-code="${esc(m.code_merchant)}" title="${esc(tr('test_tg_btn', 'Test Telegram'))}">${ic('send', 'ic-sm')}${esc(tr('test_tg_short', 'Test TG'))}</button>
                       ${!isRestrictedUser() ? `<button type="button" class="btn btn-sm btn-success" data-action="invite-tg" data-code="${esc(m.code_merchant)}" title="${esc(tr('invite_bot_to_merchant_group', '1-Click Invite Bot to Group'))}">${ic('send', 'ic-sm')}${esc(tr('connect_bot_btn', 'Connect Bot'))}</button>` : ''}
                       ${m.webhook_url ? `<button class="btn btn-sm" data-action="test-merchant-webhook" data-url="${esc(m.webhook_url)}">${esc(tr('ping_btn', 'Ping'))}</button>` : ''}
                       <button class="btn btn-sm" data-action="edit-merchant" data-code="${esc(m.code_merchant)}">${ic('edit', 'ic-sm')}${esc(tr('edit', 'Edit'))}</button>
@@ -3628,6 +3630,7 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
                     <label class="label">
                       <span>${esc(tr('merchant_telegram_chat', 'Telegram Chat ID (Optional)'))}</span>
                       <div class="row" style="gap:4px">
+                        <button type="button" class="btn btn-sm" data-action="modal-test-tg" data-code="${esc(m.code_merchant || '')}">${ic('send', 'ic-sm')}${esc(tr('test_tg_short', 'Test TG'))}</button>
                         ${isEdit && !isRestrictedUser() ? `<button type="button" class="btn btn-sm btn-success" data-action="invite-tg" data-code="${esc(m.code_merchant)}">${ic('send', 'ic-sm')}${esc(tr('connect_bot_btn', 'Connect Bot'))}</button>` : ''}
                         ${state.detectedChats.length ? `<select class="select select-sm" id="m-tg-insert" style="width:auto"><option value="">+ ${esc(tr('insert_detected_chat', 'Insert Chat'))}</option>${state.detectedChats.map(c => `<option value="${esc(c.chat_id)}">${esc(c.title)} (${esc(c.chat_id)})</option>`).join('')}</select>` : ''}
                       </div>
@@ -4401,6 +4404,29 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
       }, 3000);
     }
 
+    async function testMerchantTelegram(code, overrideChatId = '') {
+      toast(tr('sending_tg_test', 'Sending test Telegram alert...'), 'info');
+      try {
+        if (code) {
+          const r = await api(`/api/v1/admin/merchants/${encodeURIComponent(code)}/test-telegram`, {
+            method: 'POST',
+            json: { chat_id: (overrideChatId || '').trim() },
+          });
+          toast(r.message || tr('tg_test_sent', 'Test message delivered to Telegram!'), 'success');
+        } else {
+          // Unsaved new merchant in modal — test directly using global token + typed chat ID
+          const token = (state.settings?.telegram_bot_token || '').trim();
+          const chat = (overrideChatId || state.settings?.telegram_chat_id || '').trim();
+          if (!token) return toast(tr('enter_bot_token_first', 'Enter Bot Token first.'), 'warning');
+          if (!chat) return toast(tr('enter_bot_chat_first', 'Enter Bot Token & Chat ID first.'), 'warning');
+          await api('/api/v1/admin/telegram/test', { method: 'POST', json: { bot_token: token, chat_id: chat } });
+          toast(tr('tg_test_sent', 'Test message delivered to Telegram!'), 'success');
+        }
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    }
+
     async function pingWebhook(url) {
       if (!url || !url.trim()) return toast(tr('enter_webhook_first', 'Enter a webhook URL first.'), 'warning');
       toast(tr('sending_wh_ping', 'Sending test webhook ping...'), 'info');
@@ -4674,6 +4700,8 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
       if (a === 'edit-merchant') return openMerchantModal(btn.dataset.code);
       if (a === 'test-merchant-webhook') return pingWebhook(btn.dataset.url);
       if (a === 'modal-ping-webhook') return pingWebhook(document.getElementById('m-webhook-url')?.value);
+      if (a === 'test-merchant-tg') return testMerchantTelegram(btn.dataset.code);
+      if (a === 'modal-test-tg') return testMerchantTelegram(btn.dataset.code, document.getElementById('m-tg-input')?.value || '');
       if (a === 'invite-tg') return inviteMerchantTelegram(btn.dataset.code);
 
       // QR Simulator

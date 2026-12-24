@@ -507,5 +507,8 @@
   "system_tz_sub": "ເຂດເວລາເລີ່ມຕົ້ນສຳລັບແຜງຄວບຄຸມ, ບັນຊີ, ບັນທຶກ ແລະ ຮ້ານຄ້າທີ່ບໍ່ໄດ້ຕັ້ງເອງ.",
   "timezone_label": "ເຂດເວລາ",
   "use_system_tz": "ໃຊ້ເຂດເວລາລະບົບ",
-  "connect_bot_btn": "ເຊື່ອມຕໍ່ Bot"
+  "connect_bot_btn": "ເຊື່ອມຕໍ່ Bot",
+  "test_tg_btn": "ທົດສອບ Telegram",
+  "test_tg_short": "ທົດສອບ TG",
+  "sending_tg_test": "ກຳລັງສົ່ງແຈ້ງເຕືອນທົດສອບໄປ Telegram..."
 }

@@ -2038,6 +2038,48 @@ async def update_merchant(code_merchant: str, payload: MerchantUpdateRequest, us
     return {"message": "Merchant updated successfully"}
 
 
+class MerchantTelegramTestRequest(BaseModel):
+    chat_id: Optional[str] = ""
+
+
+@router.post("/api/v1/admin/merchants/{code_merchant}/test-telegram", tags=["Admin — Merchants"])
+async def test_merchant_telegram_alert(
+    code_merchant: str,
+    payload: Optional[MerchantTelegramTestRequest] = None,
+    user: dict = Depends(get_current_admin_user),
+):
+    allowed = get_allowed_merchant_codes(user)
+    if allowed is not None and code_merchant not in allowed:
+        raise HTTPException(status_code=403, detail="You are not assigned to this merchant.")
+
+    async with async_session() as db:
+        merchant = (
+            await db.execute(select(Merchant).where(Merchant.code_merchant == code_merchant))
+        ).scalar_one_or_none()
+        if not merchant:
+            raise HTTPException(status_code=404, detail="Merchant not found")
+
+        srows = (
+            await db.execute(select(Setting).where(Setting.key.in_(["telegram_bot_token", "telegram_chat_id"])))
+        ).scalars().all()
+        smap = {r.key: r.value for r in srows}
+
+    bot_token = (smap.get("telegram_bot_token") or "").strip()
+    if not bot_token:
+        raise HTTPException(status_code=400, detail="Telegram Bot Token is not configured in Settings yet.")
+
+    # Only SUPERADMIN may override target chat_id directly; scoped ADMIN tests saved merchant chat_id
+    override_chat = (payload.chat_id or "").strip() if (payload and not is_restricted_admin(user)) else ""
+    target_chat = override_chat or (merchant.telegram_chat_id or "").strip() or (smap.get("telegram_chat_id") or "").strip()
+    if not target_chat:
+        raise HTTPException(status_code=400, detail="No Telegram Chat ID set for this merchant (or global default).")
+
+    result = await send_test_telegram_message(bot_token, target_chat)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error", "Failed to send test alert to Telegram."))
+    return {"ok": True, "chat_id": target_chat, "message": f"Test Telegram alert sent to {target_chat}!"}
+
+
 @router.post("/api/v1/admin/webhook/test", tags=["Admin — Settings & Integrations"])
 async def test_webhook_endpoint(payload: WebhookTestRequest, user: dict = Depends(get_current_admin_user)):
     _require_full_access(user)
