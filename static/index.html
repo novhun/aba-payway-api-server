@@ -703,7 +703,24 @@
     .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
 
     /* Table */
-    .table-wrap { width: 100%; overflow-x: auto; }
+    .table-wrap { width: 100%; overflow-x: auto; position: relative; }
+    .table-wrap.is-loading::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2.5px;
+      z-index: 4;
+      background: linear-gradient(90deg, transparent 0%, var(--accent) 45%, #38bdf8 65%, transparent 100%);
+      background-size: 50% 100%;
+      animation: topbar-slide 0.9s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      pointer-events: none;
+    }
+    .table-wrap.is-loading tbody {
+      opacity: 0.55;
+      transition: opacity 0.16s ease;
+    }
     table { width: 100%; border-collapse: collapse; min-width: 680px; }
     th {
       text-align: left;
@@ -1114,6 +1131,52 @@
     }
     .summary-strip b { color: var(--text); font-weight: 700; }
 
+    /* Global Top Progress Loading Bar & Button Spinners */
+    .top-loading-bar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 3px;
+      z-index: 99999;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+      background: rgba(99, 102, 241, 0.08);
+      overflow: hidden;
+    }
+    .top-loading-bar.active { opacity: 1; }
+    .top-loading-bar .bar-fill {
+      position: absolute;
+      top: 0;
+      left: -40%;
+      width: 45%;
+      height: 100%;
+      border-radius: 0 99px 99px 0;
+      background: linear-gradient(90deg, transparent 0%, var(--accent) 35%, #38bdf8 75%, var(--accent) 100%);
+      box-shadow: 0 0 12px var(--accent-glow), 0 0 4px var(--accent);
+      animation: topbar-slide 0.95s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+    .top-loading-bar.done .bar-fill {
+      animation: none;
+      left: 0;
+      width: 100%;
+      transition: width 0.2s ease, opacity 0.25s ease;
+    }
+    @keyframes topbar-slide {
+      0% { left: -45%; width: 35%; }
+      50% { left: 30%; width: 50%; }
+      100% { left: 105%; width: 35%; }
+    }
+    .btn.is-loading {
+      opacity: 0.85;
+      pointer-events: none;
+      cursor: wait;
+    }
+    .btn.is-loading .ic.spin {
+      animation: spin 0.72s linear infinite;
+    }
+
     /* Responsive */
     @media (max-width: 1180px) {
       .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1137,6 +1200,7 @@
   </style>
 </head>
 <body>
+  <div id="top-loading-bar" class="top-loading-bar" aria-hidden="true"><div class="bar-fill"></div></div>
   <div id="app"></div>
   <div id="toast-stack" class="toast-stack"></div>
   <div id="chart-tooltip" class="chart-tooltip"></div>
@@ -1189,6 +1253,7 @@
       sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
       moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
       sparkle: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/>',
+      loader: '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
     };
 
     const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -1266,6 +1331,8 @@
       liveAuto: true,
       lastSync: '-',
       loading: false,
+      tablePulse: false,
+      confirmBusy: false,
       dashboard: {
         total_orders: 0, success_orders: 0, pending_orders: 0, failed_orders: 0, expired_orders: 0,
         active_merchants: 0, active_api_keys: 0, total_revenue_usd: 0, total_revenue_khr: 0,
@@ -1392,6 +1459,106 @@
       return token.startsWith('kp1.') ? `Bearer ${token}` : `Basic ${token}`;
     }
 
+    // Global Top Loading Bar & Action Button Spinner Helpers
+    let _topBarCount = 0;
+    let _topBarHideTimer = null;
+    let _tablePulseTimer = null;
+    const _busyKeys = new Set();
+    const _busyForms = new Set();
+
+    function startTopBar() {
+      _topBarCount += 1;
+      if (_topBarHideTimer) { clearTimeout(_topBarHideTimer); _topBarHideTimer = null; }
+      const bar = document.getElementById('top-loading-bar');
+      if (bar) {
+        bar.classList.remove('done');
+        bar.classList.add('active');
+      }
+    }
+
+    function doneTopBar() {
+      _topBarCount = Math.max(0, _topBarCount - 1);
+      if (_topBarCount > 0) return;
+      const bar = document.getElementById('top-loading-bar');
+      if (!bar) return;
+      bar.classList.add('done');
+      _topBarHideTimer = setTimeout(() => {
+        if (_topBarCount === 0) {
+          bar.classList.remove('active', 'done');
+        }
+      }, 240);
+    }
+
+    function pulseTopBar(ms = 260, withTable = false) {
+      startTopBar();
+      if (withTable) {
+        state.tablePulse = true;
+        if (_tablePulseTimer) clearTimeout(_tablePulseTimer);
+        document.querySelectorAll('.table-wrap').forEach(el => el.classList.add('is-loading'));
+        _tablePulseTimer = setTimeout(() => {
+          state.tablePulse = false;
+          if (!state.loading) {
+            document.querySelectorAll('.table-wrap').forEach(el => el.classList.remove('is-loading'));
+          }
+        }, ms);
+      }
+      setTimeout(doneTopBar, ms);
+    }
+
+    function actionBusyKey(btn) {
+      const a = btn?.dataset?.action || '';
+      const id = btn?.dataset?.id || btn?.dataset?.code || btn?.dataset?.ip || btn?.dataset?.username || '';
+      return id ? `${a}:${id}` : a;
+    }
+
+    function setBtnLoading(btn, on) {
+      if (!btn) return;
+      if (on) {
+        if (btn.classList.contains('is-loading')) return;
+        btn.dataset.origHtml = btn.innerHTML;
+        btn.dataset.origDisabled = btn.disabled ? '1' : '0';
+        btn.classList.add('is-loading');
+        btn.disabled = true;
+        btn.setAttribute('aria-busy', 'true');
+        const spinSvg = ic('loader', 'ic-sm spin');
+        if (btn.querySelector('svg.ic')) {
+          btn.querySelector('svg.ic').outerHTML = spinSvg;
+        } else {
+          btn.insertAdjacentHTML('afterbegin', spinSvg);
+        }
+      } else {
+        if (!btn.classList.contains('is-loading')) return;
+        if (btn.dataset.origHtml !== undefined) {
+          btn.innerHTML = btn.dataset.origHtml;
+          delete btn.dataset.origHtml;
+        }
+        btn.disabled = btn.dataset.origDisabled === '1';
+        delete btn.dataset.origDisabled;
+        btn.classList.remove('is-loading');
+        btn.removeAttribute('aria-busy');
+      }
+    }
+
+    function syncBusyUI() {
+      const showTableLoad = Boolean(state.loading || state.tablePulse);
+      if (showTableLoad) {
+        document.querySelectorAll('.table-wrap').forEach(el => el.classList.add('is-loading'));
+      }
+      if (_busyKeys.size) {
+        document.querySelectorAll('[data-action]').forEach(el => {
+          if (_busyKeys.has(actionBusyKey(el))) setBtnLoading(el, true);
+        });
+      }
+      if (_busyForms.size) {
+        _busyForms.forEach(fid => {
+          const f = document.getElementById(fid);
+          if (!f) return;
+          const sub = f.querySelector('button[type="submit"], button:not([type])');
+          if (sub) setBtnLoading(sub, true);
+        });
+      }
+    }
+
     // Fast authenticated fetch wrapper
     async function api(url, opts = {}) {
       const headers = { ...(opts.headers || {}) };
@@ -1400,20 +1567,27 @@
         headers['Content-Type'] = 'application/json';
         opts.body = JSON.stringify(opts.json);
       }
-      const res = await fetch(url, { ...opts, headers });
-      if (res.status === 401 && !opts.skipAuthLogout) {
-        logout(tr('session_expired', 'Session expired, please sign in again.'));
-        throw new Error('Unauthorized');
+      const trackBar = !opts.quiet;
+      if (trackBar) startTopBar();
+      let res;
+      try {
+        res = await fetch(url, { ...opts, headers });
+        if (res.status === 401 && !opts.skipAuthLogout) {
+          logout(tr('session_expired', 'Session expired, please sign in again.'));
+          throw new Error('Unauthorized');
+        }
+        let data = null;
+        const ct = res.headers.get('content-type') || '';
+        if (ct.includes('application/json')) data = await res.json();
+        else data = await res.text();
+        if (!res.ok) {
+          const errMsg = (data && (data.detail || data.error)) || `HTTP ${res.status}`;
+          throw new Error(errMsg);
+        }
+        return data;
+      } finally {
+        if (trackBar) doneTopBar();
       }
-      let data = null;
-      const ct = res.headers.get('content-type') || '';
-      if (ct.includes('application/json')) data = await res.json();
-      else data = await res.text();
-      if (!res.ok) {
-        const errMsg = (data && (data.detail || data.error)) || `HTTP ${res.status}`;
-        throw new Error(errMsg);
-      }
-      return data;
     }
 
     async function loadLang(lang) {
@@ -1469,12 +1643,12 @@
 
         // Lazy background version info fetch (SUPERADMIN only)
         if (!isRestrictedUser()) {
-          api('/api/v1/admin/version').then(v => { state.update.info = v; if (state.view === 'settings') render(); const el = document.getElementById('sidebar-ver-text'); if (el) el.textContent = `${v.current_version} · ${v.current_commit}`; }).catch(() => {});
+          api('/api/v1/admin/version', { quiet: true }).then(v => { state.update.info = v; if (state.view === 'settings') render(); const el = document.getElementById('sidebar-ver-text'); if (el) el.textContent = `${v.current_version} · ${v.current_commit}`; }).catch(() => {});
         }
 
         // Lazy background auto-fetch bot profile if token configured
         if (state.settings.telegram_bot_token && !state.botProfile) {
-          api('/api/v1/admin/telegram/get-chats', { method: 'POST', json: { bot_token: state.settings.telegram_bot_token } })
+          api('/api/v1/admin/telegram/get-chats', { method: 'POST', json: { bot_token: state.settings.telegram_bot_token }, quiet: true })
             .then(r => { if (r.ok) { state.botProfile = r.bot; state.detectedChats = r.chats || []; if (state.view === 'settings' || state.view === 'merchants') render(); } })
             .catch(() => {});
         }
@@ -1650,7 +1824,7 @@
       liveTimer = setInterval(async () => {
         if (!state.token || state.view !== 'dashboard' || !state.liveAuto || document.visibilityState !== 'visible') return;
         try {
-          const j = await api('/api/v1/admin/live-status');
+          const j = await api('/api/v1/admin/live-status', { quiet: true });
           if (j) {
             state.dashboard.system_metrics = j.system_metrics || state.dashboard.system_metrics;
             state.dashboard.recent_tasks = j.recent_tasks || state.dashboard.recent_tasks;
@@ -1745,6 +1919,7 @@
     function switchView(view) {
       state.view = view;
       state.cmdOpen = false;
+      pulseTopBar(220);
       render();
       window.scrollTo({ top: 0, behavior: 'instant' });
       const age = (k) => Date.now() - (state.loadedAt[k] || 0);
@@ -3572,8 +3747,8 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
               <div class="modal-head"><h3 class="modal-title">${esc(c.title)}</h3><button type="button" class="btn btn-ghost btn-icon-sm" data-action="close-confirm">${ic('x', 'ic-sm')}</button></div>
               <div class="modal-body" style="color:var(--text-2)">${esc(c.message)}</div>
               <div class="modal-foot">
-                <button type="button" class="btn" data-action="close-confirm">${esc(tr('cancel', 'Cancel'))}</button>
-                <button type="button" class="btn ${c.danger ? 'btn-danger' : 'btn-primary'}" data-action="exec-confirm">${esc(c.okText)}</button>
+                <button type="button" class="btn" data-action="close-confirm" ${state.confirmBusy ? 'disabled' : ''}>${esc(tr('cancel', 'Cancel'))}</button>
+                <button type="button" class="btn ${c.danger ? 'btn-danger' : 'btn-primary'} ${state.confirmBusy ? 'is-loading' : ''}" data-action="exec-confirm" ${state.confirmBusy ? 'disabled aria-busy="true"' : ''}>${state.confirmBusy ? ic('loader', 'ic-sm spin') : ''}${esc(c.okText)}</button>
               </div>
             </div>
           </div>`;
@@ -4490,7 +4665,7 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
         tries++;
         if (tries > 12) return clearInterval(timer);
         try {
-          const d = await api('/api/v1/admin/telegram/sync', { method: 'POST', json: { bot_token: token } });
+          const d = await api('/api/v1/admin/telegram/sync', { method: 'POST', json: { bot_token: token }, quiet: true });
           const matched = (d.connected || []).find(c => c.code_merchant === code);
           if (matched) {
             clearInterval(timer);
@@ -4659,6 +4834,7 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
         </nav>`;
 
       renderModalLayer();
+      syncBusyUI();
     }
 
     async function runCheckUpdate() {
@@ -4717,11 +4893,23 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
       }
     }
 
+    const ASYNC_CLICK_ACTIONS = new Set([
+      'check-update', 'refresh-dashboard', 'apply-ledger', 'clear-ledger', 'refresh-ledger',
+      'export-csv', 'export-excel', 'export-pdf', 'refresh-merchants',
+      'test-merchant-webhook', 'modal-ping-webhook', 'test-merchant-tg', 'modal-test-tg', 'invite-tg',
+      'qr-check', 'docs-export', 'docs-wh-ping', 'docs-run',
+      'detect-server-ip', 'save-domain', 'check-domain-dns', 'renew-ssl', 'toggle-auto-renew-ssl',
+      'gen-login-path', 'gen-random-port', 'open-firewall-port', 'save-login-path', 'save-sec-policy',
+      'tg-fetch', 'tg-test', 'save-settings', 'unban-ip',
+      'refresh-admins', 'start-2fa-setup',
+      'apply-logs', 'clear-logs', 'refresh-logs',
+    ]);
+
     // Event Delegation (ultra clean, zero memory leaks!)
     document.addEventListener('click', async (e) => {
       if (e.target.dataset && e.target.dataset.backdrop) {
         const bd = e.target.dataset.backdrop;
-        if (bd === 'confirm') state.confirm = null;
+        if (bd === 'confirm') { if (state.confirmBusy) return; state.confirm = null; }
         else if (bd === 'cmd') state.cmdOpen = false;
         else if (bd === 'modal') state.modal = null;
         renderModalLayer();
@@ -4730,6 +4918,29 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
       const a = btn.dataset.action;
+
+      if (ASYNC_CLICK_ACTIONS.has(a)) {
+        const bKey = actionBusyKey(btn);
+        if (_busyKeys.has(bKey)) return;
+        _busyKeys.add(bKey);
+        setBtnLoading(btn, true);
+        startTopBar();
+        try {
+          await handleClickAction(btn, a);
+        } finally {
+          _busyKeys.delete(bKey);
+          doneTopBar();
+          setBtnLoading(btn, false);
+          document.querySelectorAll('[data-action]').forEach(el => {
+            if (actionBusyKey(el) === bKey) setBtnLoading(el, false);
+          });
+        }
+        return;
+      }
+      return handleClickAction(btn, a);
+    });
+
+    async function handleClickAction(btn, a) {
 
       if (a === 'nav') return switchView(btn.dataset.val);
       if (a === 'logout') return logout('Logged out securely.');
@@ -4764,8 +4975,23 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
       if (a === 'close-cmd') { state.cmdOpen = false; renderModalLayer(); return; }
       if (a === 'run-cmd') { const c = window.__cmds?.[Number(btn.dataset.idx)]; if (c) c.action(); return; }
       if (a === 'close-modal') { state.modal = null; renderModalLayer(); return; }
-      if (a === 'close-confirm') { state.confirm = null; renderModalLayer(); return; }
-      if (a === 'exec-confirm') { const fn = state.confirm?.onOk; state.confirm = null; renderModalLayer(); if (fn) fn(); return; }
+      if (a === 'close-confirm') { if (state.confirmBusy) return; state.confirm = null; renderModalLayer(); return; }
+      if (a === 'exec-confirm') {
+        const fn = state.confirm?.onOk;
+        if (!fn || state.confirmBusy) { state.confirm = null; renderModalLayer(); return; }
+        state.confirmBusy = true;
+        renderModalLayer();
+        startTopBar();
+        try {
+          await fn();
+        } finally {
+          state.confirmBusy = false;
+          state.confirm = null;
+          doneTopBar();
+          renderModalLayer();
+        }
+        return;
+      }
 
       // Dashboard
       if (a === 'refresh-dashboard') return fetchDashboard(false);
@@ -4786,8 +5012,8 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
       }
       if (a === 'clear-ledger') { state.ledgerFilters = { search: '', status: 'ALL', merchant_name: 'ALL', start_date: '', end_date: '' }; state.ledgerPage = 1; return fetchLedger(); }
       if (a === 'refresh-ledger') return fetchLedger();
-      if (a === 'ledger-prev') { state.ledgerPage = Math.max(1, state.ledgerPage - 1); render(); return; }
-      if (a === 'ledger-next') { state.ledgerPage += 1; render(); return; }
+      if (a === 'ledger-prev') { state.ledgerPage = Math.max(1, state.ledgerPage - 1); pulseTopBar(280, true); render(); return; }
+      if (a === 'ledger-next') { state.ledgerPage += 1; pulseTopBar(280, true); render(); return; }
       if (a === 'export-csv') return exportCSV();
       if (a === 'export-excel') return exportExcel();
       if (a === 'export-pdf') return exportPDF();
@@ -5201,8 +5427,8 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
       }
       if (a === 'clear-logs') { state.analyticsFilters = { search: '', method: 'ALL', country: 'ALL', start_date: '', end_date: '' }; state.analyticsPage = 1; return fetchAnalytics(); }
       if (a === 'refresh-logs') return fetchAnalytics();
-      if (a === 'logs-prev') { state.analyticsPage = Math.max(1, state.analyticsPage - 1); render(); return; }
-      if (a === 'logs-next') { state.analyticsPage += 1; render(); return; }
+      if (a === 'logs-prev') { state.analyticsPage = Math.max(1, state.analyticsPage - 1); pulseTopBar(280, true); render(); return; }
+      if (a === 'logs-next') { state.analyticsPage += 1; pulseTopBar(280, true); render(); return; }
       if (a === 'purge-logs') {
         return askConfirm({
           title: tr('clear_logs_title', 'Clear All Traffic Logs'), message: tr('clear_logs_msg', 'This will permanently delete every recorded API request log.'), okText: tr('clear_all_data', 'Clear All'), danger: true,
@@ -5216,7 +5442,7 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
           onOk: async () => { try { await api('/api/v1/admin/banned_ips', { method: 'POST', json: { ip_address: ip, reason: 'Banned from Traffic Logs' } }); toast(`${tr('ban_success', 'Banned')} ${ip}`, 'success'); } catch (err) { toast(err.message, 'error'); } },
         });
       }
-    });
+    }
 
     // Input & Change Listeners
     document.addEventListener('input', (e) => {
@@ -5293,6 +5519,28 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
     // Form Submissions
     document.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const form = e.target;
+      const fid = form?.id || '';
+      const subBtn = e.submitter || form?.querySelector('button[type="submit"], button:not([type])');
+      if (fid && _busyForms.has(fid)) return;
+      if (fid) _busyForms.add(fid);
+      if (subBtn) setBtnLoading(subBtn, true);
+      startTopBar();
+      try {
+        await handleFormSubmit(e);
+      } finally {
+        if (fid) _busyForms.delete(fid);
+        doneTopBar();
+        if (subBtn) setBtnLoading(subBtn, false);
+        if (fid) {
+          const curForm = document.getElementById(fid);
+          const curSub = curForm?.querySelector('button[type="submit"], button:not([type])');
+          if (curSub && curSub !== subBtn) setBtnLoading(curSub, false);
+        }
+      }
+    });
+
+    async function handleFormSubmit(e) {
       if (e.target.id === 'login-form' || e.target.id === 'login-2fa-form') {
         let username, password, otp_code = '';
         if (e.target.id === 'login-2fa-form') {
@@ -5579,12 +5827,12 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
           render();
         }
       }
-    });
+    }
 
     // Keyboard Shortcuts (⌘K / Ctrl+K & Escape)
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        if (state.confirm) { state.confirm = null; renderModalLayer(); }
+        if (state.confirm) { if (!state.confirmBusy) { state.confirm = null; renderModalLayer(); } }
         else if (state.cmdOpen) { state.cmdOpen = false; renderModalLayer(); }
         else if (state.modal) { state.modal = null; renderModalLayer(); }
       }
