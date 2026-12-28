@@ -469,6 +469,8 @@ class SecurityPolicyUpdateRequest(BaseModel):
     sec_block_methods: bool = True
     sec_block_sensitive: bool = True
     sec_allowed_methods: list = ["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"]
+    sec_disable_right_click: bool = False
+    sec_block_devtools: bool = False
 
 
 _ssl_lock = asyncio.Lock()
@@ -1582,6 +1584,8 @@ async def update_admin_security_policy(payload: SecurityPolicyUpdateRequest, use
         "sec_block_methods": "true" if payload.sec_block_methods else "false",
         "sec_block_sensitive": "true" if payload.sec_block_sensitive else "false",
         "sec_allowed_methods": ",".join(methods),
+        "sec_disable_right_click": "true" if payload.sec_disable_right_click else "false",
+        "sec_block_devtools": "true" if payload.sec_block_devtools else "false",
     }
     async with async_session() as db:
         existing_rows = (await db.execute(select(Setting).where(Setting.key.in_(updates.keys())))).scalars().all()

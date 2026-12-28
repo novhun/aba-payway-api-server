@@ -1,4 +1,4 @@
-const CACHE_NAME = 'khqr-pay-v25';
+const CACHE_NAME = 'khqr-pay-v26';
 const STATIC_ASSETS = [
   '/',
   '/manifest.webmanifest',

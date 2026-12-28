@@ -518,5 +518,7 @@
   "shared_readonly_badge": "Shared",
   "token_merch_hint_user": "Required: select which of your assigned merchants can use this API key.",
   "token_merch_hint_admin": "Select merchants allowed to use this token (unchecked = all merchants).",
-  "token_merch_required": "Please select at least 1 assigned merchant for this API key."
+  "token_merch_required": "Please select at least 1 assigned merchant for this API key.",
+  "sec_disable_right_click_label": "Disable Right-Click Menu (Admin UI & QR Checkout)",
+  "sec_block_devtools_label": "Block Inspect Shortcuts (F12, Ctrl+Shift+I/J/C, Ctrl+U)"
 }

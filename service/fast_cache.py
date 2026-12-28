@@ -166,6 +166,8 @@ _SEC_POLICY_KEYS = (
     "sec_block_methods",
     "sec_block_sensitive",
     "sec_allowed_methods",
+    "sec_disable_right_click",
+    "sec_block_devtools",
 )
 
 
@@ -201,6 +203,8 @@ async def get_security_policy() -> dict:
         "sec_block_methods": smap.get("sec_block_methods", "true").lower() == "true",
         "sec_block_sensitive": smap.get("sec_block_sensitive", "true").lower() == "true",
         "sec_allowed_methods": parse_allowed_methods(smap.get("sec_allowed_methods")),
+        "sec_disable_right_click": smap.get("sec_disable_right_click", "false").lower() == "true",
+        "sec_block_devtools": smap.get("sec_block_devtools", "false").lower() == "true",
     }
     _sec_policy_cache = policy
     _sec_policy_loaded_at = now

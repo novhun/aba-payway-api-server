@@ -518,5 +518,7 @@
   "shared_readonly_badge": "Đã chia sẻ",
   "token_merch_hint_user": "Bắt buộc: chọn các cửa hàng được gán cho bạn để dùng API Key này.",
   "token_merch_hint_admin": "Chọn cửa hàng được phép dùng token này (trống = tất cả).",
-  "token_merch_required": "Vui lòng chọn ít nhất 1 cửa hàng được gán."
+  "token_merch_required": "Vui lòng chọn ít nhất 1 cửa hàng được gán.",
+  "sec_disable_right_click_label": "Tắt menu chuột phải (Admin UI & trang QR)",
+  "sec_block_devtools_label": "Chặn phím tắt Inspect (F12, Ctrl+Shift+I/J/C, Ctrl+U)"
 }

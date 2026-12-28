@@ -518,5 +518,7 @@
   "shared_readonly_badge": "បានចែករំលែក",
   "token_merch_hint_user": "ចាំបាច់៖ សូមជ្រើសអាជីវករដែលបានចាត់តាំងឱ្យអ្នកដើម្បីប្រើសោ API នេះ។",
   "token_merch_hint_admin": "ជ្រើសអាជីវករដែលអាចប្រើសោនេះ (មិនជ្រើស = គ្រប់អាជីវករ)។",
-  "token_merch_required": "សូមជ្រើសអាជីវករយ៉ាងតិច 1 សម្រាប់សោ API នេះ។"
+  "token_merch_required": "សូមជ្រើសអាជីវករយ៉ាងតិច 1 សម្រាប់សោ API នេះ។",
+  "sec_disable_right_click_label": "បិទការចុចម៉ៅស្ដាំ (Admin UI និងទំព័រ QR)",
+  "sec_block_devtools_label": "បិទផ្លូវកាត់ Inspect (F12, Ctrl+Shift+I/J/C, Ctrl+U)"
 }

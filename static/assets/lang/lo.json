@@ -518,5 +518,7 @@
   "shared_readonly_badge": "ແບ່ງປັນແລ້ວ",
   "token_merch_hint_user": "ຈຳເປັນ: ເລືອກຮ້ານຄ້າທີ່ມອບໝາຍໃຫ້ທ່ານເພື່ອໃຊ້ API Key ນີ້.",
   "token_merch_hint_admin": "ເລືອກຮ້ານຄ້າທີ່ອະນຸຍາດໃຫ້ໃຊ້ token ນີ້ (ບໍ່ເລືອກ = ທັງໝົດ).",
-  "token_merch_required": "ກະລຸນາເລືອກຢ່າງໜ້ອຍ 1 ຮ້ານຄ້າທີ່ມອບໝາຍ."
+  "token_merch_required": "ກະລຸນາເລືອກຢ່າງໜ້ອຍ 1 ຮ້ານຄ້າທີ່ມອບໝາຍ.",
+  "sec_disable_right_click_label": "ປິດເມນູຄລິກຂວາ (Admin UI ແລະ ໜ້າ QR)",
+  "sec_block_devtools_label": "ບລັອກປຸ່ມລັດ Inspect (F12, Ctrl+Shift+I/J/C, Ctrl+U)"
 }

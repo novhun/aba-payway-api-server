@@ -10,10 +10,32 @@ from model.merchant import Merchant
 import urllib.parse
 from service.qr_generator import generate_qr_base64, generate_qr_bytes
 from service.playwright_worker import run_payment_worker
+from service.fast_cache import get_security_policy
 from router.security import ensure_api_key_merchant_access, verify_api_key
 from fastapi import Depends
 
 router = APIRouter(prefix="/api/v1/payment", tags=["Payments"])
+
+
+def _build_client_security_script(policy: dict) -> str:
+    disable_rc = bool(policy.get("sec_disable_right_click", False))
+    block_dt = bool(policy.get("sec_block_devtools", False))
+    if not disable_rc and not block_dt:
+        return ""
+    parts = ["<script>(function(){"]
+    if disable_rc:
+        parts.append("document.addEventListener('contextmenu',function(e){e.preventDefault();},true);")
+    if block_dt:
+        parts.append(
+            "document.addEventListener('keydown',function(e){"
+            "var k=(e.key||'').toLowerCase();"
+            "var ctrl=e.ctrlKey||e.metaKey;"
+            "if(k==='f12'||(ctrl&&e.shiftKey&&(k==='i'||k==='j'||k==='c'))||(ctrl&&k==='u')||(e.metaKey&&e.altKey&&(k==='i'||k==='j'||k==='c'))){"
+            "e.preventDefault();e.stopPropagation();return false;}"
+            "},true);"
+        )
+    parts.append("})();</script>")
+    return "".join(parts)
 
 @router.post("/create")
 async def create_payment_invoice(
@@ -146,8 +168,10 @@ async def fetch_invoice_status_qr(invoice_id: int, request: Request, format: Opt
             "receipt": order.receipt_link
         })
 
+    sec_script = _build_client_security_script(await get_security_policy())
+
     if not khqr_data:
-        return HTMLResponse("""
+        return HTMLResponse(f"""
         <html>
         <head>
             <meta http-equiv="refresh" content="3">
@@ -161,6 +185,7 @@ async def fetch_invoice_status_qr(invoice_id: int, request: Request, format: Opt
                 សូមរង់ចាំបន្តិច...<br>
                 Please wait a moment while we build the runtime image components.
             </p>
+            {sec_script}
         </body>
         </html>
         """)
@@ -212,6 +237,7 @@ async def fetch_invoice_status_qr(invoice_id: int, request: Request, format: Opt
             Thank you. Your payment of <b style="color: #0f172a;">{float(amount):,.2f} {currency}</b> has been credited to <b style="color: #0f172a;">{merchant_name}</b>.
         </p>
     </div>
+    {sec_script}
 </body>
 </html>""")
 
@@ -264,6 +290,7 @@ async def fetch_invoice_status_qr(invoice_id: int, request: Request, format: Opt
             This QR code is no longer valid. Please generate a new one.
         </p>
     </div>
+    {sec_script}
 </body>
 </html>""")
 
@@ -498,6 +525,7 @@ async def fetch_invoice_status_qr(invoice_id: int, request: Request, format: Opt
                 .catch(function() {{}});
         }}, 3000);
     </script>
+    {sec_script}
 </body>
 </html>
     """)

@@ -518,5 +518,7 @@
   "shared_readonly_badge": "已共享",
   "token_merch_hint_user": "必选：请选择您已获分配的商户以绑定此 API 密钥。",
   "token_merch_hint_admin": "选择可使用此密钥的商户（不勾选 = 全部商户）。",
-  "token_merch_required": "请至少选择 1 个已分配的商户。"
+  "token_merch_required": "请至少选择 1 个已分配的商户。",
+  "sec_disable_right_click_label": "禁用右键菜单（管理后台和 QR 支付页）",
+  "sec_block_devtools_label": "禁用检查快捷键（F12、Ctrl+Shift+I/J/C、Ctrl+U）"
 }
