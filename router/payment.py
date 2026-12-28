@@ -10,16 +10,23 @@ from model.merchant import Merchant
 import urllib.parse
 from service.qr_generator import generate_qr_base64, generate_qr_bytes
 from service.playwright_worker import run_payment_worker
-from router.security import verify_api_key
+from router.security import ensure_api_key_merchant_access, verify_api_key
 from fastapi import Depends
 
 router = APIRouter(prefix="/api/v1/payment", tags=["Payments"])
 
-@router.post("/create", dependencies=[Depends(verify_api_key)])
-async def create_payment_invoice(payload: CheckoutRequest, background_tasks: BackgroundTasks):
+@router.post("/create")
+async def create_payment_invoice(
+    payload: CheckoutRequest,
+    background_tasks: BackgroundTasks,
+    key_info: dict = Depends(verify_api_key),
+):
     currency_clean = payload.currency.upper()
     if currency_clean not in ["KHR", "USD"]:
         raise HTTPException(status_code=400, detail="Use 'KHR' or 'USD'")
+
+    # Protect: reject if this API token is not authorized for the requested merchant
+    ensure_api_key_merchant_access(key_info, payload.code_merchant.strip())
 
     async with async_session() as db:
         merchant_result = await db.execute(select(Merchant).where(Merchant.code_merchant == payload.code_merchant))
@@ -57,12 +64,14 @@ async def create_payment_invoice(payload: CheckoutRequest, background_tasks: Bac
 
     return {"invoice_id": inserted_id, "payment_status": "PROCESSING"}
 
-@router.get("/verify/{invoice_id}", dependencies=[Depends(verify_api_key)])
-async def fetch_invoice_status_api(invoice_id: int):
+@router.get("/verify/{invoice_id}")
+async def fetch_invoice_status_api(invoice_id: int, key_info: dict = Depends(verify_api_key)):
     async with async_session() as db:
         result = await db.execute(select(OrderTracking).where(OrderTracking.id == invoice_id))
         order = result.scalar_one_or_none()
         if order:
+            # Protect: prevent token from reading invoices belonging to another merchant
+            ensure_api_key_merchant_access(key_info, order.code_merchant or "")
             encoded_khqr = urllib.parse.quote(order.khqr_data) if order.khqr_data else ""
             aba_deeplink = f"abamobilebank://ababank.com?type=payway&qrcode={encoded_khqr}" if order.khqr_data else None
             bakong_deeplink = f"bakong://qr?data={encoded_khqr}" if order.khqr_data else None

@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel
-from sqlalchemy import Float, case, cast, delete, desc, false, func, select
+from sqlalchemy import Float, case, cast, delete, desc, false, func, or_, select
 
 from model.api_key import ApiKey
 from model.api_log import ApiLog
@@ -179,9 +179,20 @@ def _api_key_to_dict(k) -> dict:
         "key_value": k.key_value,
         "name": k.name,
         "description": k.description,
+        "allowed_merchants": parse_assigned_merchants(getattr(k, "allowed_merchants", "")),
+        "owner_username": getattr(k, "owner_username", "") or "",
         "status": k.status,
         "created_at": k.created_at.isoformat() if k.created_at else None,
     }
+
+
+def _api_key_visibility_filter(allowed_keys: Optional[list], username: str):
+    """SUPERADMIN (allowed_keys=None) sees all. ADMIN sees assigned keys + keys they created."""
+    if allowed_keys is None:
+        return None
+    if allowed_keys:
+        return or_(ApiKey.id.in_(allowed_keys), ApiKey.owner_username == username)
+    return ApiKey.owner_username == username
 
 
 async def _fetch_order_summary(db, filters=None) -> dict:
@@ -282,6 +293,7 @@ async def _build_dashboard_payload(
     db,
     allowed_codes: Optional[list] = None,
     allowed_key_ids: Optional[list] = None,
+    username: str = "",
 ) -> dict:
     order_filters = [_in_or_false(OrderTracking.code_merchant, allowed_codes)] if allowed_codes is not None else None
     summary = await _fetch_order_summary(db, filters=order_filters)
@@ -292,8 +304,9 @@ async def _build_dashboard_payload(
     active_merchants = (await db.execute(merch_stmt)).scalar() or 0
 
     key_stmt = select(func.count(ApiKey.id)).where(ApiKey.status == "ACTIVE")
-    if allowed_key_ids is not None:
-        key_stmt = key_stmt.where(_in_or_false(ApiKey.id, allowed_key_ids))
+    k_filter = _api_key_visibility_filter(allowed_key_ids, username)
+    if k_filter is not None:
+        key_stmt = key_stmt.where(k_filter)
     active_api_keys = (await db.execute(key_stmt)).scalar() or 0
 
     # 7-day trend (only 4 light columns within indexed updated_at window)
@@ -377,11 +390,13 @@ async def _fetch_settings_payload(db) -> dict:
 class ApiKeyCreateRequest(BaseModel):
     name: str
     description: str = ""
+    allowed_merchants: Optional[list] = None
 
 
 class ApiKeyUpdateRequest(BaseModel):
     name: str
     description: str = ""
+    allowed_merchants: Optional[list] = None
     status: str
 
 
@@ -874,14 +889,15 @@ async def get_admin_bootstrap(user: dict = Depends(get_current_admin_user)):
     allowed_keys = get_allowed_api_key_ids(user)
     full_access = not is_restricted_admin(user)
     async with async_session() as db:
-        dashboard = await _build_dashboard_payload(db, allowed_codes=allowed, allowed_key_ids=allowed_keys)
+        dashboard = await _build_dashboard_payload(db, allowed_codes=allowed, allowed_key_ids=allowed_keys, username=user["username"])
         m_stmt = select(Merchant).order_by(Merchant.created_at.desc())
         if allowed is not None:
             m_stmt = m_stmt.where(_in_or_false(Merchant.code_merchant, allowed))
         merchants_raw = (await db.execute(m_stmt)).scalars().all()
         k_stmt = select(ApiKey).order_by(ApiKey.created_at.desc())
-        if allowed_keys is not None:
-            k_stmt = k_stmt.where(_in_or_false(ApiKey.id, allowed_keys))
+        k_filter = _api_key_visibility_filter(allowed_keys, user["username"])
+        if k_filter is not None:
+            k_stmt = k_stmt.where(k_filter)
         keys_raw = (await db.execute(k_stmt)).scalars().all()
         banned_raw = (await db.execute(select(BannedIp).order_by(desc(BannedIp.id)))).scalars().all() if full_access else []
         settings = (
@@ -956,8 +972,9 @@ async def get_admin_data(
 
         if "api_keys" in parts:
             k_stmt = select(ApiKey).order_by(ApiKey.created_at.desc())
-            if allowed_keys is not None:
-                k_stmt = k_stmt.where(_in_or_false(ApiKey.id, allowed_keys))
+            k_filter = _api_key_visibility_filter(allowed_keys, user["username"])
+            if k_filter is not None:
+                k_stmt = k_stmt.where(k_filter)
             api_keys = (await db.execute(k_stmt)).scalars().all()
             api_key_list = [_api_key_to_dict(k) for k in api_keys]
 
@@ -989,7 +1006,7 @@ async def get_admin_dashboard(user: dict = Depends(get_current_admin_user)):
     allowed = get_allowed_merchant_codes(user)
     allowed_keys = get_allowed_api_key_ids(user)
     async with async_session() as db:
-        return await _build_dashboard_payload(db, allowed_codes=allowed, allowed_key_ids=allowed_keys)
+        return await _build_dashboard_payload(db, allowed_codes=allowed, allowed_key_ids=allowed_keys, username=user["username"])
 
 
 @router.get("/api/v1/admin/live-status", tags=["Admin — Dashboard"])
@@ -2113,30 +2130,109 @@ async def test_webhook_endpoint(payload: WebhookTestRequest, user: dict = Depend
         return {"success": False, "status_code": 0, "error": str(e)}
 
 
+def _validate_api_key_merchants(user: dict, requested_codes: Optional[list]) -> str:
+    """Validates merchants allowed for an API key. Restricted ADMIN must pick >= 1 of their assigned merchants."""
+    cleaned = parse_assigned_merchants(",".join(requested_codes or []))
+    allowed_user_merchants = get_allowed_merchant_codes(user)
+    if allowed_user_merchants is not None:
+        if not allowed_user_merchants:
+            raise HTTPException(status_code=403, detail="You have no assigned merchants to create an API key for.")
+        if not cleaned:
+            raise HTTPException(status_code=400, detail="Please select at least 1 assigned merchant for this API key.")
+        disallowed = [c for c in cleaned if c not in allowed_user_merchants]
+        if disallowed:
+            raise HTTPException(
+                status_code=403,
+                detail=f"You cannot assign API key to unauthorized merchant(s): {', '.join(disallowed)}",
+            )
+    return ",".join(cleaned)
+
+
 @router.post("/api/v1/admin/apikeys", tags=["Admin — API Keys"])
 async def create_api_key(payload: ApiKeyCreateRequest, user: dict = Depends(get_current_admin_user)):
-    _require_full_access(user)
+    name_clean = (payload.name or "").strip()
+    if not name_clean:
+        raise HTTPException(status_code=400, detail="API Key name is required.")
+    allowed_str = _validate_api_key_merchants(user, payload.allowed_merchants)
+    owner = user["username"]
+    restricted = is_restricted_admin(user)
+
     async with async_session() as db:
+        # Confirm any requested merchant codes exist
+        codes = parse_assigned_merchants(allowed_str)
+        if codes:
+            existing_rows = (
+                await db.execute(select(Merchant.code_merchant).where(Merchant.code_merchant.in_(codes)))
+            ).all()
+            existing_set = {r[0] for r in existing_rows}
+            missing = [c for c in codes if c not in existing_set]
+            if missing:
+                raise HTTPException(status_code=400, detail=f"Merchant code(s) not found: {', '.join(missing)}")
+
         new_key = ApiKey(
             key_value=f"sk_{secrets.token_urlsafe(32)}",
-            name=payload.name.strip(),
-            description=payload.description,
+            name=name_clean,
+            description=payload.description or "",
+            allowed_merchants=allowed_str,
+            owner_username=owner,
         )
         db.add(new_key)
+        await db.flush()
+        new_id = new_key.id
+
+        # Auto-assign the newly created key to its owner if restricted ADMIN
+        updated_assigned_keys = None
+        if restricted:
+            owner_row = (await db.execute(select(AdminUser).where(AdminUser.username == owner))).scalar_one_or_none()
+            if owner_row:
+                cur_keys = parse_assigned_merchants(owner_row.assigned_api_keys)
+                if new_id not in cur_keys:
+                    cur_keys.append(new_id)
+                    owner_row.assigned_api_keys = ",".join(cur_keys)
+                updated_assigned_keys = cur_keys
+
         await db.commit()
     invalidate_api_keys()
-    return {"message": "API Key created successfully"}
+    if restricted:
+        invalidate_admin_cache()
+    resp = {
+        "message": "API Key created successfully",
+        "id": new_id,
+        "allowed_merchants": parse_assigned_merchants(allowed_str),
+        "owner_username": owner,
+    }
+    if updated_assigned_keys is not None:
+        resp["assigned_api_keys"] = updated_assigned_keys
+    return resp
 
 
 @router.put("/api/v1/admin/apikeys/{key_id}", tags=["Admin — API Keys"])
 async def update_api_key(key_id: str, payload: ApiKeyUpdateRequest, user: dict = Depends(get_current_admin_user)):
-    _require_full_access(user)
+    restricted = is_restricted_admin(user)
     async with async_session() as db:
         key = (await db.execute(select(ApiKey).where(ApiKey.id == key_id))).scalar_one_or_none()
         if not key:
             raise HTTPException(status_code=404, detail="API Key not found")
+        if restricted and (key.owner_username or "") != user["username"]:
+            raise HTTPException(status_code=403, detail="You can only edit API keys that you created.")
+
+        if payload.allowed_merchants is not None:
+            allowed_str = _validate_api_key_merchants(user, payload.allowed_merchants)
+            codes = parse_assigned_merchants(allowed_str)
+            if codes:
+                existing_rows = (
+                    await db.execute(select(Merchant.code_merchant).where(Merchant.code_merchant.in_(codes)))
+                ).all()
+                existing_set = {r[0] for r in existing_rows}
+                missing = [c for c in codes if c not in existing_set]
+                if missing:
+                    raise HTTPException(status_code=400, detail=f"Merchant code(s) not found: {', '.join(missing)}")
+            key.allowed_merchants = allowed_str
+        elif restricted and not parse_assigned_merchants(key.allowed_merchants):
+            raise HTTPException(status_code=400, detail="Please select at least 1 assigned merchant for this API key.")
+
         key.name = payload.name.strip()
-        key.description = payload.description
+        key.description = payload.description or ""
         key.status = payload.status
         await db.commit()
     invalidate_api_keys()
@@ -2145,14 +2241,23 @@ async def update_api_key(key_id: str, payload: ApiKeyUpdateRequest, user: dict =
 
 @router.delete("/api/v1/admin/apikeys/{key_id}", tags=["Admin — API Keys"])
 async def delete_api_key(key_id: str, user: dict = Depends(get_current_admin_user)):
-    _require_full_access(user)
+    restricted = is_restricted_admin(user)
     async with async_session() as db:
         key = (await db.execute(select(ApiKey).where(ApiKey.id == key_id))).scalar_one_or_none()
         if not key:
             raise HTTPException(status_code=404, detail="API Key not found")
+        if restricted and (key.owner_username or "") != user["username"]:
+            raise HTTPException(status_code=403, detail="You can only delete API keys that you created.")
+        if restricted:
+            owner_row = (await db.execute(select(AdminUser).where(AdminUser.username == user["username"]))).scalar_one_or_none()
+            if owner_row:
+                cur_keys = [kid for kid in parse_assigned_merchants(owner_row.assigned_api_keys) if kid != key_id]
+                owner_row.assigned_api_keys = ",".join(cur_keys)
         await db.delete(key)
         await db.commit()
     invalidate_api_keys()
+    if restricted:
+        invalidate_admin_cache()
     return {"message": "API Key deleted"}
 
 

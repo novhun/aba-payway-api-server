@@ -195,6 +195,8 @@ async def lifespan(app: FastAPI):
         "ALTER TABLE admin_user ADD COLUMN is_weak_password INTEGER DEFAULT 0",
         "ALTER TABLE admin_user ADD COLUMN totp_secret VARCHAR(128) DEFAULT ''",
         "ALTER TABLE admin_user ADD COLUMN totp_enabled INTEGER DEFAULT 0",
+        "ALTER TABLE api_key ADD COLUMN allowed_merchants TEXT",
+        "ALTER TABLE api_key ADD COLUMN owner_username VARCHAR(100) DEFAULT ''",
     )
     # Run each migration and index in its own transaction so an already-existing
     # column never aborts the PostgreSQL/Supabase transaction.

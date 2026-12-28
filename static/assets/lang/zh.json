@@ -512,5 +512,11 @@
   "test_tg_short": "测试 TG",
   "sending_tg_test": "正在发送测试 Telegram 通知...",
   "export_program_label": "编程语言",
-  "all_programs": "全部语言"
+  "all_programs": "全部语言",
+  "allowed_merchants_col": "允许的商户",
+  "owner_col": "创建者",
+  "shared_readonly_badge": "已共享",
+  "token_merch_hint_user": "必选：请选择您已获分配的商户以绑定此 API 密钥。",
+  "token_merch_hint_admin": "选择可使用此密钥的商户（不勾选 = 全部商户）。",
+  "token_merch_required": "请至少选择 1 个已分配的商户。"
 }

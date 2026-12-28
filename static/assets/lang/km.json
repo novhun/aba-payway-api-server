@@ -512,5 +512,11 @@
   "test_tg_short": "តេស្ត TG",
   "sending_tg_test": "កំពុងផ្ញើសារតេស្តទៅ Telegram...",
   "export_program_label": "ភាសាកម្មវិធី",
-  "all_programs": "គ្រប់ភាសាទាំងអស់"
+  "all_programs": "គ្រប់ភាសាទាំងអស់",
+  "allowed_merchants_col": "អាជីវករដែលអនុញ្ញាត",
+  "owner_col": "ម្ចាស់",
+  "shared_readonly_badge": "បានចែករំលែក",
+  "token_merch_hint_user": "ចាំបាច់៖ សូមជ្រើសអាជីវករដែលបានចាត់តាំងឱ្យអ្នកដើម្បីប្រើសោ API នេះ។",
+  "token_merch_hint_admin": "ជ្រើសអាជីវករដែលអាចប្រើសោនេះ (មិនជ្រើស = គ្រប់អាជីវករ)។",
+  "token_merch_required": "សូមជ្រើសអាជីវករយ៉ាងតិច 1 សម្រាប់សោ API នេះ។"
 }

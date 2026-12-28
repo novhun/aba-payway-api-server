@@ -11,10 +11,23 @@ _banned_ips: Set[str] = set()
 _banned_ips_loaded_at: Optional[float] = None
 _BANNED_TTL = 60.0
 
-# Maps key_value -> (name, status)
-_api_keys: Dict[str, Tuple[str, str]] = {}
+# Maps key_value -> {"id": str, "name": str, "status": str, "allowed_merchants": List[str], "owner_username": str}
+_api_keys: Dict[str, dict] = {}
 _api_keys_loaded_at: Optional[float] = None
 _API_KEYS_TTL = 30.0
+
+
+def _parse_csv_codes(raw: Optional[str]) -> List[str]:
+    if not raw:
+        return []
+    seen = set()
+    out = []
+    for part in str(raw).split(","):
+        c = part.strip()
+        if c and c not in seen:
+            seen.add(c)
+            out.append(c)
+    return out
 
 # Maps ip -> (country, expires_at)
 _ip_geo_cache: Dict[str, Tuple[str, float]] = {}
@@ -48,25 +61,52 @@ async def _ensure_api_keys_loaded():
     now = time.monotonic()
     if _api_keys_loaded_at is None or (now - _api_keys_loaded_at) > _API_KEYS_TTL:
         async with async_session() as db:
-            res = await db.execute(select(ApiKey.key_value, ApiKey.name, ApiKey.status))
-            _api_keys = {row[0]: (row[1], row[2]) for row in res.all() if row[0]}
+            res = await db.execute(
+                select(
+                    ApiKey.key_value,
+                    ApiKey.id,
+                    ApiKey.name,
+                    ApiKey.status,
+                    ApiKey.allowed_merchants,
+                    ApiKey.owner_username,
+                )
+            )
+            _api_keys = {
+                row[0]: {
+                    "id": row[1],
+                    "key_value": row[0],
+                    "name": row[2],
+                    "status": row[3],
+                    "allowed_merchants": _parse_csv_codes(row[4]),
+                    "owner_username": row[5] or "",
+                }
+                for row in res.all()
+                if row[0]
+            }
             _api_keys_loaded_at = now
 
 
-async def get_api_key_name(key_value: str) -> Optional[str]:
+async def get_api_key_info(key_value: str) -> Optional[dict]:
     if not key_value:
         return None
     await _ensure_api_keys_loaded()
     entry = _api_keys.get(key_value)
-    return entry[0] if entry else None
+    if not entry:
+        return None
+    return {
+        **entry,
+        "allowed_merchants": list(entry["allowed_merchants"]),
+    }
+
+
+async def get_api_key_name(key_value: str) -> Optional[str]:
+    entry = await get_api_key_info(key_value)
+    return entry["name"] if entry else None
 
 
 async def is_api_key_active(key_value: str) -> bool:
-    if not key_value:
-        return False
-    await _ensure_api_keys_loaded()
-    entry = _api_keys.get(key_value)
-    return bool(entry and entry[1] == "ACTIVE")
+    entry = await get_api_key_info(key_value)
+    return bool(entry and entry["status"] == "ACTIVE")
 
 
 def invalidate_api_keys():

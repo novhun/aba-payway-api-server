@@ -512,5 +512,11 @@
   "test_tg_short": "ທົດສອບ TG",
   "sending_tg_test": "ກຳລັງສົ່ງແຈ້ງເຕືອນທົດສອບໄປ Telegram...",
   "export_program_label": "ພາສາໂປຣແກຣມ",
-  "all_programs": "ທຸກພາສາ"
+  "all_programs": "ທຸກພາສາ",
+  "allowed_merchants_col": "ຮ້ານຄ້າທີ່ອະນຸຍາດ",
+  "owner_col": "ເຈົ້າຂອງ",
+  "shared_readonly_badge": "ແບ່ງປັນແລ້ວ",
+  "token_merch_hint_user": "ຈຳເປັນ: ເລືອກຮ້ານຄ້າທີ່ມອບໝາຍໃຫ້ທ່ານເພື່ອໃຊ້ API Key ນີ້.",
+  "token_merch_hint_admin": "ເລືອກຮ້ານຄ້າທີ່ອະນຸຍາດໃຫ້ໃຊ້ token ນີ້ (ບໍ່ເລືອກ = ທັງໝົດ).",
+  "token_merch_required": "ກະລຸນາເລືອກຢ່າງໜ້ອຍ 1 ຮ້ານຄ້າທີ່ມອບໝາຍ."
 }

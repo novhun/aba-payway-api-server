@@ -2949,7 +2949,8 @@
     // Settings Page
     function buildSettingsPage() {
       const s = state.settings;
-      const tab = state.settingsTab;
+      const restricted = isRestrictedUser();
+      const tab = restricted ? 'apikeys' : state.settingsTab;
       const dVal = state.domainDraft || s.custom_domain || '';
       const dClean = cleanDomainInput(dVal) || 'api.yourdomain.com';
       const dIp = state.domainIpDraft || s.server_ip || state.domainInfo?.effective_ip || state.domainInfo?.detected_ip || '';
@@ -2957,15 +2958,17 @@
       const dnsRows = buildClientDnsRecords(dVal, dIp);
       const nginxConf = buildClientNginxConfig(dVal, dPort);
       const dc = state.domainCheck;
+      const me = currentUsername();
       return `
         <div class="card mb-16">
+          ${restricted ? '' : `
           <div class="tabs-bar">
             <button class="tab-btn ${tab === 'telegram' ? 'active' : ''}" data-action="settings-tab" data-val="telegram">${ic('send', 'ic-sm')}${esc(tr('tab_telegram', 'Telegram Bot'))}</button>
             <button class="tab-btn ${tab === 'apikeys' ? 'active' : ''}" data-action="settings-tab" data-val="apikeys">${ic('key', 'ic-sm')}${esc(tr('tab_apikeys', 'API Keys'))} <span class="badge b-neutral">${state.api_keys.length}</span></button>
             <button class="tab-btn ${tab === 'domain' ? 'active' : ''}" data-action="settings-tab" data-val="domain">${ic('globe', 'ic-sm')}${esc(tr('tab_domain', 'Domain & DNS'))}</button>
             <button class="tab-btn ${tab === 'cors' ? 'active' : ''}" data-action="settings-tab" data-val="cors">${ic('settings', 'ic-sm')}${esc(tr('tab_cors_system', 'CORS & System'))}</button>
             <button class="tab-btn ${tab === 'security' ? 'active' : ''}" data-action="settings-tab" data-val="security">${ic('shield', 'ic-sm')}${esc(tr('banned_ips', 'Banned IPs'))} <span class="badge b-danger">${state.banned_ips.length}</span></button>
-          </div>
+          </div>`}
           <div class="card-pad">
             ${tab === 'telegram' ? `
               <div class="row-between mb-16">
@@ -3041,13 +3044,25 @@
               </div>
               <div class="table-wrap">
                 <table>
-                  <thead><tr><th>${esc(tr('name', 'Name'))}</th><th>${esc(tr('description', 'Description'))}</th><th>${esc(tr('token_col', 'Token'))}</th><th>${esc(tr('status', 'Status'))}</th><th style="text-align:right">${esc(tr('actions_col', 'Actions'))}</th></tr></thead>
+                  <thead><tr><th>${esc(tr('name', 'Name'))}</th><th>${esc(tr('allowed_merchants_col', 'Allowed Merchants'))}</th><th>${esc(tr('owner_col', 'Owner'))}</th><th>${esc(tr('token_col', 'Token'))}</th><th>${esc(tr('status', 'Status'))}</th><th style="text-align:right">${esc(tr('actions_col', 'Actions'))}</th></tr></thead>
                   <tbody>
                     ${state.api_keys.length ? state.api_keys.map(k => {
                       const shown = !!state.visibleTokens[k.id];
+                      const km = Array.isArray(k.allowed_merchants) ? k.allowed_merchants : [];
+                      const isOwner = (k.owner_username || '') === me;
+                      const canManage = !restricted || isOwner;
                       return `<tr>
-                        <td><b>${esc(k.name)}</b></td>
-                        <td class="hint">${esc(k.description || '—')}</td>
+                        <td><b>${esc(k.name)}</b><div class="hint">${esc(k.description || '—')}</div></td>
+                        <td>
+                          ${!km.length
+                            ? `<span class="badge b-purple">${esc(tr('all_merchants', 'All Merchants'))}</span>`
+                            : `<div class="row" style="gap:4px">${km.map(c => `<span class="badge b-accent mono">${esc(c)}</span>`).join('')}</div>`}
+                        </td>
+                        <td>
+                          ${isOwner
+                            ? `<span class="badge b-success">${esc(tr('you_badge', 'You'))}</span>`
+                            : `<span class="badge b-neutral mono">${esc(k.owner_username || 'SUPERADMIN')}</span>`}
+                        </td>
                         <td>
                           <span class="code-chip">${shown ? esc(k.key_value) : 'sk_••••••••••••••••••••••••'}
                             <button class="copy-btn" data-action="toggle-token" data-id="${esc(k.id)}">${ic(shown ? 'eyeOff' : 'eye', 'ic-sm')}</button>
@@ -3057,12 +3072,14 @@
                         <td>${statusBadge(k.status)}</td>
                         <td style="text-align:right">
                           <div class="row" style="justify-content:flex-end;gap:4px">
-                            <button class="btn btn-sm" data-action="edit-apikey" data-id="${esc(k.id)}">${ic('edit', 'ic-sm')}${esc(tr('edit', 'Edit'))}</button>
-                            <button class="btn btn-sm btn-danger" data-action="delete-apikey" data-id="${esc(k.id)}">${ic('trash', 'ic-sm')}</button>
+                            ${canManage
+                              ? `<button class="btn btn-sm" data-action="edit-apikey" data-id="${esc(k.id)}">${ic('edit', 'ic-sm')}${esc(tr('edit', 'Edit'))}</button>
+                                 <button class="btn btn-sm btn-danger" data-action="delete-apikey" data-id="${esc(k.id)}">${ic('trash', 'ic-sm')}</button>`
+                              : `<span class="badge b-neutral">${esc(tr('shared_readonly_badge', 'Shared'))}</span>`}
                           </div>
                         </td>
                       </tr>`;
-                    }).join('') : `<tr><td colspan="5"><div class="empty-state">${esc(tr('no_apikeys', 'No API keys created yet.'))}</div></td></tr>`}
+                    }).join('') : `<tr><td colspan="6"><div class="empty-state">${esc(tr('no_apikeys', 'No API keys created yet.'))}</div></td></tr>`}
                   </tbody>
                 </table>
               </div>
@@ -3666,11 +3683,12 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
       }
 
       if (state.modal.type === 'apikey') {
-        const k = state.modal.data || { name: '', description: '', status: 'ACTIVE' };
+        const k = state.modal.data || { name: '', description: '', allowed_merchants: [], status: 'ACTIVE' };
         const isEdit = Boolean(state.modal.data);
+        const restricted = isRestrictedUser();
         existing.innerHTML = `
           <div class="modal-backdrop" data-backdrop="modal">
-            <div class="modal-panel sm">
+            <div class="modal-panel">
               <div class="modal-head">
                 <h3 class="modal-title">${esc(isEdit ? tr('edit_apikey', 'Edit API Key') : tr('create_apikey', 'Create API Key'))}</h3>
                 <button type="button" class="btn btn-ghost btn-icon-sm" data-action="close-modal">${ic('x', 'ic-sm')}</button>
@@ -3679,6 +3697,11 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
                 <div class="modal-body">
                   <div class="field"><label class="label">${esc(tr('api_key_name', 'Key Name'))} *</label><input class="input" name="name" value="${esc(k.name)}" placeholder="POS System 1" required></div>
                   <div class="field"><label class="label">${esc(tr('description', 'Description'))}</label><textarea class="textarea" name="description" rows="2">${esc(k.description || '')}</textarea></div>
+                  <div class="field">
+                    <label class="label">${esc(tr('allowed_merchants_col', 'Allowed Merchants'))} ${restricted ? '*' : ''}</label>
+                    <div class="hint" style="margin-bottom:6px">${restricted ? esc(tr('token_merch_hint_user', 'Required: select which of your assigned merchants can use this API key.')) : esc(tr('token_merch_hint_admin', 'Select merchants allowed to use this token (unchecked = all merchants).'))}</div>
+                    ${buildMerchantCheckboxes(k.allowed_merchants || [], 'ak-merch')}
+                  </div>
                   ${isEdit ? `<div class="field"><label class="label">${esc(tr('status', 'Status'))}</label><select class="select" name="status"><option value="ACTIVE" ${k.status === 'ACTIVE' ? 'selected' : ''}>${esc(tr('status_active', 'ACTIVE'))}</option><option value="REVOKED" ${k.status === 'REVOKED' ? 'selected' : ''}>${esc(tr('status_revoked', 'REVOKED'))}</option></select></div>` : ''}
                 </div>
                 <div class="modal-foot">
@@ -4518,6 +4541,7 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
       { id: 'merchants', icon: 'merchants', key: 'menu_merchants', label: 'Merchants', subKey: 'sub_merchants', sub: 'PayWay links, Telegram alerts & webhooks' },
       { id: 'create_qr', icon: 'qr', key: 'menu_create_qr', label: 'Test QR', subKey: 'sub_qr', sub: 'Live KHQR generator & checkout preview' },
       { id: 'api_docs', icon: 'api', key: 'menu_api_docs', label: 'API Docs', subKey: 'sub_api_docs', sub: 'Endpoints, code samples, webhooks & live tester' },
+      { id: 'apikeys', icon: 'key', key: 'tab_apikeys', label: 'API Keys', subKey: 'apikeys_subtitle', sub: 'Create & scope API tokens per merchant' },
       { id: 'settings', icon: 'settings', key: 'menu_settings', label: 'Settings', subKey: 'sub_settings', sub: 'Telegram bot, API keys, CORS & IP bans' },
       { id: 'users', icon: 'user', key: 'menu_users', label: 'Users', subKey: 'sub_users', sub: 'Manage database admin accounts & passwords' },
       { id: 'logs', icon: 'logs', key: 'menu_traffic', label: 'Traffic Logs', subKey: 'sub_logs', sub: 'API analytics, origins & security' },
@@ -4533,7 +4557,9 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
       }
 
       const restricted = isRestrictedUser();
-      const visibleNav = restricted ? NAV.filter(n => !['settings', 'users', 'logs'].includes(n.id)) : NAV;
+      const visibleNav = restricted
+        ? NAV.filter(n => !['settings', 'users', 'logs'].includes(n.id))
+        : NAV.filter(n => n.id !== 'apikeys');
       if (restricted && ['settings', 'users', 'logs'].includes(state.view)) state.view = 'dashboard';
       const curNav = visibleNav.find(n => n.id === state.view) || visibleNav[0];
       const pendingCount = state.dashboard.pending_orders || 0;
@@ -4542,7 +4568,7 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
         : state.view === 'merchants' ? buildMerchantsPage()
         : state.view === 'create_qr' ? buildQrPage()
         : state.view === 'api_docs' ? buildApiDocsPage()
-        : state.view === 'settings' ? buildSettingsPage()
+        : (state.view === 'settings' || state.view === 'apikeys') ? buildSettingsPage()
         : state.view === 'users' ? buildUsersPage()
         : buildLogsPage();
 
@@ -5435,11 +5461,19 @@ ${esc((state.domainSslDraft ? 'https' : 'http') + '://' + dClean)}/status</pre>
 
       if (e.target.id === 'apikey-form') {
         const data = Object.fromEntries(new FormData(e.target).entries());
+        data.allowed_merchants = Array.from(document.querySelectorAll('.ak-merch-cb:checked')).map(cb => cb.value);
+        if (isRestrictedUser() && !data.allowed_merchants.length) {
+          toast(tr('token_merch_required', 'Please select at least 1 assigned merchant for this API key.'), 'warning');
+          return;
+        }
         const isEdit = Boolean(state.modal?.data);
         try {
-          await api(isEdit ? `/api/v1/admin/apikeys/${state.modal.data.id}` : '/api/v1/admin/apikeys', {
+          const res = await api(isEdit ? `/api/v1/admin/apikeys/${state.modal.data.id}` : '/api/v1/admin/apikeys', {
             method: isEdit ? 'PUT' : 'POST', json: data,
           });
+          if (res?.assigned_api_keys && state.currentUser) {
+            state.currentUser.assigned_api_keys = res.assigned_api_keys;
+          }
           toast(isEdit ? 'API Key updated!' : 'API Key generated!', 'success');
           state.modal = null;
           fetchMerchantsAndKeys();

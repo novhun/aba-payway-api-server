@@ -11,5 +11,7 @@ class ApiKey(Base):
     key_value: Mapped[str] = mapped_column(String(191), nullable=False, unique=True)
     name: Mapped[str] = mapped_column(String(191), nullable=False)
     description: Mapped[str] = mapped_column(Text, default="")
+    allowed_merchants: Mapped[str] = mapped_column(Text, nullable=True, default="")
+    owner_username: Mapped[str] = mapped_column(String(100), nullable=True, default="")
     status: Mapped[str] = mapped_column(String(32), default="ACTIVE", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)

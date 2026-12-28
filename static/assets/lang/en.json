@@ -512,5 +512,11 @@
   "test_tg_short": "Test TG",
   "sending_tg_test": "Sending test Telegram alert...",
   "export_program_label": "Program / Language",
-  "all_programs": "All Languages"
+  "all_programs": "All Languages",
+  "allowed_merchants_col": "Allowed Merchants",
+  "owner_col": "Owner",
+  "shared_readonly_badge": "Shared",
+  "token_merch_hint_user": "Required: select which of your assigned merchants can use this API key.",
+  "token_merch_hint_admin": "Select merchants allowed to use this token (unchecked = all merchants).",
+  "token_merch_required": "Please select at least 1 assigned merchant for this API key."
 }

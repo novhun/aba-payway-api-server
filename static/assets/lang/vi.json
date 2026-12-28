@@ -512,5 +512,11 @@
   "test_tg_short": "Thử TG",
   "sending_tg_test": "Đang gửi thử cảnh báo Telegram...",
   "export_program_label": "Ngôn ngữ lập trình",
-  "all_programs": "Tất cả ngôn ngữ"
+  "all_programs": "Tất cả ngôn ngữ",
+  "allowed_merchants_col": "Cửa hàng được phép",
+  "owner_col": "Chủ sở hữu",
+  "shared_readonly_badge": "Đã chia sẻ",
+  "token_merch_hint_user": "Bắt buộc: chọn các cửa hàng được gán cho bạn để dùng API Key này.",
+  "token_merch_hint_admin": "Chọn cửa hàng được phép dùng token này (trống = tất cả).",
+  "token_merch_required": "Vui lòng chọn ít nhất 1 cửa hàng được gán."
 }
